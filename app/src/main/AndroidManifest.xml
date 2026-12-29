@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.opus.ide">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Toggle Vibracao do Ambiente virtual: guest so
+         vibra com o toggle ligado (gate na engine). -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
+
+    <queries>
+        <package android:name="moe.shizuku.privileged.api" />
+        <!-- Visibilidade de pacotes (Android 11+): sem isto o
+             PackageManager esconde os apps instalados e o
+             "instalar e iniciar" não acha a tela inicial
+             (MAIN/LAUNCHER) do projeto recém-instalado. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+        </intent>
+    </queries>
+
+    <application
+        android:name=".core.OpusApplication"
+        android:label="Opus IDE"
+        android:icon="@mipmap/ic_launcher"
+        android:theme="@style/Theme.Opus"
+        android:allowBackup="false"
+        android:largeHeap="true"
+        android:extractNativeLibs="true"
+        android:memtagMode="off"
+        android:usesCleartextTraffic="true">
+
+        <meta-data
+            android:name="moe.shizuku.client.V3_SUPPORT"
+            android:value="true" />
+
+        <!-- IDE sempre em pe: paisagem so dentro do
+             preview (embutido gira via runtime com a
+             tela cheia aberta; isolado gira na task dele).
+             Fechar o preview restaura retrato no runtime. -->
+        <activity
+            android:name=".core.MainActivity"
+            android:exported="true"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".core.CrashActivity"
+            android:process=":crash"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:excludeFromRecents="true" />
+
+        <!-- Preview isolado: o guest roda no processo
+             :preview, nunca no da IDE. Crash nativo/abort,
+             System.exit e OOM-kill do guest derrubam só
+             este processo; a IDE detecta pelo binder do
+             PreviewService e continua aberta no projeto.
+             Task própria fora dos recentes: minimizar é
+             trazer a IDE pra frente, abrir é trazer esta
+             task de volta. Só lança guest com token de
+             sessão explícito (anti-loop de recriação). -->
+        <activity
+            android:name=".core.PreviewActivity"
+            android:theme="@style/Theme.Opus.Preview"
+            android:process=":preview"
+            android:exported="false"
+            android:label="Preview"
+            android:taskAffinity="com.opus.ide.preview"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:windowSoftInputMode="adjustResize"
+            android:excludeFromRecents="true" />
+
+        <service
+            android:name=".core.PreviewService"
+            android:process=":preview"
+            android:exported="false" />
+
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="com.opus.ide.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
+        <provider
+            android:name="com.opus.engine.ApkFileProvider"
+            android:authorities="com.opus.ide.apkprovider"
+            android:enabled="true"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
+        <receiver
+            android:name="com.opus.engine.InstallReceiver"
+            android:exported="false" />
+
+        <!-- Sessão da IDE em segundo plano: foreground
+             service discreto (specialUse) pra voltar e
+             estar onde estava. Para no swipe dos recentes,
+             ao fechar a IDE ou no Fechar da notificação.
+             Sem wakelock. Clone e preview têm os serviços
+             próprios deles; este é só a sessão. -->
+        <service
+            android:name=".core.KeepAliveService"
+            android:exported="false"
+            android:stopWithTask="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="IDE session stays alive in background so project, editor, build and preview resume where the user left them" />
+        </service>
+
+        <!-- Clone do GitHub em segundo plano: sair do app não
+             encerra; progresso vai na notificação. -->
+        <service
+            android:name=".core.CloneService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+    </application>
+
+</manifest>

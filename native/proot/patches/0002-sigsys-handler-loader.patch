@@ -1,0 +1,97 @@
+--- a/src/loader/assembly-arm64.h
++++ b/src/loader/assembly-arm64.h
+@@ -96,3 +96,9 @@
+ #define EXIT	93
+ #define PRCTL   167
+ #define MPROTECT 226
++/* Opus/Android: numbers used by the SIGSYS handler in loader.c. */
++#define RT_SIGACTION 134
++#define GETPID 172
++#define GETTID 178
++#define TGKILL 131
++#define EXIT_GROUP 94
+--- a/src/loader/loader.c
++++ b/src/loader/loader.c
+@@ -58,6 +58,72 @@
+ 
+ #define unlikely(expr) __builtin_expect(!!(expr), 0)
+ 
++#if defined(ARCH_ARM64)
++/*
++ * Opus/Android seccomp shim (own patch, not from any fork).
++ *
++ * Android app seccomp filter answers syscalls outside its allow
++ * list with SECCOMP_RET_TRAP, which delivers SIGSYS (si_code ==
++ * SYS_SECCOMP, si_syscall == the blocked number) instead of an
++ * errno.  A glibc guest expects -ENOSYS and falls back; with the
++ * default SIGSYS disposition it just dies.
++ *
++ * The loader is the right place for the handler: it runs in the
++ * tracee right after execve, installs the handler, then jumps to
++ * the guest entry point without another execve, so the handler
++ * (in loader memory, which stays mapped) survives into the guest.
++ * Every guest execve is rewritten by PRoot to run this loader
++ * again, which reinstalls it.  fork/clone inherit it.
++ *
++ * On a trap the kernel has already skipped the syscall and pc
++ * points past the svc instruction, so returning -ENOSYS is just
++ * writing x0 in the interrupted context: ucontext_t on aarch64
++ * has uc_mcontext at +176 and sigcontext.regs[0] (x0) at +184
++ * (asm/ucontext.h + asm/sigcontext.h).  siginfo_t has si_code at
++ * +8 and si_syscall at +24 (asm-generic/siginfo.h).
++ */
++#define OPUS_SIGSYS      31
++#define OPUS_SYS_SECCOMP 1
++#define OPUS_ENOSYS      38
++#define OPUS_SA_SIGINFO  4
++
++static void opus_sigsys_handler(int signum, void *info, void *ucontext)
++{
++    (void) signum;
++    if (*(int *) ((byte_t *) info + 8) != OPUS_SYS_SECCOMP) {
++        /* A real SIGSYS (kill/tgkill), not a seccomp trap:
++         * restore the default disposition and re-raise it so
++         * the process dies as it would without this handler. */
++        word_t act[4];
++        act[0] = 0; /* SIG_DFL */
++        act[1] = 0;
++        act[2] = 0;
++        act[3] = 0;
++        SYSCALL(RT_SIGACTION, 4, OPUS_SIGSYS, (word_t) act, 0, 8);
++        SYSCALL(TGKILL, 3, SYSCALL(GETPID, 1, 0),
++                SYSCALL(GETTID, 1, 0), OPUS_SIGSYS);
++        SYSCALL(EXIT_GROUP, 1, 128 + OPUS_SIGSYS);
++        __builtin_unreachable();
++    }
++    /* Blocked syscall: pretend it returned -ENOSYS. */
++    *(word_t *) ((byte_t *) ucontext + 184) = (word_t) -OPUS_ENOSYS;
++}
++
++static void opus_install_sigsys_handler(void)
++{
++    /* Kernel struct sigaction (aarch64): handler, flags,
++     * restorer, mask.  A NULL restorer makes the kernel use the
++     * vDSO __kernel_rt_sigreturn trampoline.  The last argument
++     * is the kernel sigset size (8 bytes). */
++    word_t act[4];
++    act[0] = (word_t) opus_sigsys_handler;
++    act[1] = OPUS_SA_SIGINFO;
++    act[2] = 0;
++    act[3] = 0;
++    SYSCALL(RT_SIGACTION, 4, OPUS_SIGSYS, (word_t) act, 0, 8);
++}
++#endif
++
+ /**
+  * Clear the memory from @start (inclusive) to @end (exclusive).
+  */
+@@ -118,6 +184,9 @@
+  */
+ void _start(void *cursor)
+ {
++#if defined(ARCH_ARM64)
++    opus_install_sigsys_handler();
++#endif
+     bool traced = false;
+     bool reset_at_base = true;
+     word_t at_base = 0;

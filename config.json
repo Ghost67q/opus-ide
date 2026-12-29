@@ -1,0 +1,21 @@
+{
+  "name": "Opus IDE",
+  "package": "com.opus.ide",
+  "id": "OpusIDE",
+  "type": "java",
+  "language": "java",
+  "useDx": false,
+  "versionName": "18.217",
+  "versionCode": 440,
+  "javaVersion": "17",
+  "minSdk": 26,
+  "targetSdk": 34,
+  "gradle": false,
+  "gradleRoot": "",
+  "gradleModule": "",
+  "kind": "app",
+  "pinned": false,
+  "archived": false,
+  "deviceType": "phone",
+  "tvOnly": false
+}

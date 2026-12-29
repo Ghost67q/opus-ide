@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Opus" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0B0F14</item>
+        <item name="android:colorAccent">#8B7CFF</item>
+        <item name="android:statusBarColor">#0B0F14</item>
+        <item name="android:navigationBarColor">#121922</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+
+    <!-- Host do preview externo: tela cheia desde o
+         primeiro frame, sem titulo/action bar nem barra
+         de status ocupando area sobre o guest (so o app
+         e a pill compacta). O immersive em codigo
+         (PreviewDecorChrome) mantem as barras escondidas
+         com retorno transiente no swipe. -->
+    <style name="Theme.Opus.Preview" parent="Theme.Opus">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowBackground">#000000</item>
+    </style>
+</resources>

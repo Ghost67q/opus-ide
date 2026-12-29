@@ -1,0 +1,21 @@
+# Build output
+build/
+dist/
+app/build/
+*.apk
+*.aab
+
+# Logs and local state
+*.log
+.opus/
+engine.log
+
+# Generated dependency lock and caches
+app/libs.lock.json
+.tc-test/
+
+# Local configuration and secrets
+.env
+*.keystore
+!app/src/main/assets/toolchain/debug.keystore
+local.properties

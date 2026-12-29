@@ -1,0 +1,262 @@
+--- a/src/extension/link2symlink/link2symlink.c
++++ b/src/extension/link2symlink/link2symlink.c
+@@ -8,6 +8,7 @@
+ #include <sys/stat.h>		/* lstat(2), */
+ #include <errno.h>		/* E*, */
+ #include <limits.h>		/* PATH_MAX, */
++#include <stddef.h>		/* offsetof, */
+ 
+ #include "extension/extension.h"
+ #include "tracee/tracee.h"
+@@ -30,8 +31,11 @@
+     ssize_t size;
+ 
+     size = readlink(symlink, value, PATH_MAX);
++    /* readlink(2) returns -1 on error, not -errno.  Returning
++     * it as-is makes the tracer poke -1 into the guest syscall
++     * result, which the guest reads as -EPERM.  */
+     if (size < 0)
+-	return size;
++	return -errno;
+     if (size >= PATH_MAX)
+ 	return -ENAMETOOLONG;
+     value[size] = '\0';
+@@ -72,7 +76,7 @@
+     /* Sanity check: directories can't be linked.  */
+     status = lstat(original, &statl);
+     if (status < 0)
+-	return status;
++	return -errno;
+     if (S_ISDIR(statl.st_mode))
+ 	return -EPERM;
+ 
+@@ -122,17 +126,17 @@
+ 	strcat(final, ".0002");
+ 	status = rename(original, final);
+ 	if (status < 0)
+-	    return status;
++	    return -errno;
+ 
+ 	/* Symlink the intermediate to the final file.  */
+ 	status = symlink(final, intermediate);
+ 	if (status < 0)
+-	    return status;
++	    return -errno;
+ 
+ 	/* Symlink the original path to the intermediate one.  */
+ 	status = symlink(intermediate, original);
+ 	if (status < 0)
+-	    return status;
++	    return -errno;
+     } else {
+ 	/*
+ 	 * Move the original content to new location, by incrementing
+@@ -150,15 +154,15 @@
+ 
+ 	status = rename(final, new_final);
+ 	if (status < 0)
+-	    return status;
++	    return -errno;
+ 	strcpy(final, new_final);
+ 	/* Symlink the intermediate to the final file.  */
+ 	status = unlink(intermediate);
+ 	if (status < 0)
+-	    return status;
++	    return -errno;
+ 	status = symlink(final, intermediate);
+ 	if (status < 0)
+-	    return status;
++	    return -errno;
+     }
+ 
+     status = set_sysarg_path(tracee, intermediate, sysarg);
+@@ -231,26 +235,26 @@
+ 
+ 	status = rename(final, new_final);
+ 	if (status < 0)
+-	    return status;
++	    return -errno;
+ 
+ 	strcpy(final, new_final);
+ 
+ 	/* Symlink the intermediate to the final file.  */
+ 	status = unlink(intermediate);
+ 	if (status < 0)
+-	    return status;
++	    return -errno;
+ 
+ 	status = symlink(final, intermediate);
+ 	if (status < 0)
+-	    return status;
++	    return -errno;
+     } else {
+ 	/* If it is the last, delete the intermediate and final */
+ 	status = unlink(intermediate);
+ 	if (status < 0)
+-	    return status;
++	    return -errno;
+ 	status = unlink(final);
+ 	if (status < 0)
+-	    return status;
++	    return -errno;
+     }
+ 
+     return 0;
+@@ -309,13 +313,17 @@
+ 					 peek_reg(tracee,
+ 						  MODIFIED,
+ 						  SYSARG_1), original);
+-		if (strcmp
+-		    (original + strlen(original) -
+-		     strlen(DELETED_SUFFIX), DELETED_SUFFIX) == 0)
+-		    original[strlen(original) -
+-			     strlen(DELETED_SUFFIX)] = '\0';
++		/* The fstat already succeeded in the kernel; an
++		 * unreadable fd target is not a fake hard link,
++		 * leave the result alone.  */
+ 		if (status < 0)
+-		    return status;
++		    return 0;
++		if (strlen(original) > strlen(DELETED_SUFFIX)
++		    && strcmp(original + strlen(original)
++			- strlen(DELETED_SUFFIX),
++			DELETED_SUFFIX) == 0)
++		    original[strlen(original)
++			- strlen(DELETED_SUFFIX)] = '\0';
+ 	    } else {
+ 		if (sysnum == PR_fstatat64
+ 		    || sysnum == PR_newfstatat || sysnum == PR_statx)
+@@ -338,8 +346,17 @@
+ 	    else
+ 		name++;
+ 
+-	    /* Check if it is a link */
++	    /* Check if it is a link.  Pipes, sockets, anon inodes
++	     * and deleted files have no host path to lstat (eg.
++	     * "pipe:[123]" from /proc/self/fd): not a fake hard
++	     * link, leave the successful stat result alone.  The
++	     * unchecked lstat used to fall through with statl
++	     * uninitialized; garbage S_ISLNK then made my_readlink
++	     * fail and its -1 was poked as -EPERM over fstat of
++	     * stdin/stdout pipes, breaking tar/dpkg/debconf.  */
+ 	    status = lstat(original, &statl);
++	    if (status < 0)
++		return 0;
+ 
+ 	    if (strncmp(name, PREFIX, strlen(PREFIX)) == 0) {
+ 		if (S_ISLNK(statl.st_mode)) {
+@@ -375,9 +392,7 @@
+ 	  final_proc:
+ 	    status = lstat(final, &finalStat);
+ 	    if (status < 0)
+-		return status;
+-
+-	    finalStat.st_nlink = atoi(final + strlen(final) - 4);
++		return 0;
+ 
+ 	    /* Get the address of the 'stat' structure.  */
+ 	    if (sysnum == PR_fstatat64 || sysnum == PR_newfstatat)
+@@ -387,13 +402,18 @@
+ 	    else
+ 		sysarg_stat = SYSARG_2;
+ 
+-	    status =
+-		write_data(tracee,
+-			   peek_reg(tracee, ORIGINAL,
+-				    sysarg_stat), &finalStat,
+-			   sizeof(finalStat));
+-	    if (status < 0)
+-		return status;
++	    /* Only the link count is faked.  The kernel already
++	     * filled the rest from the final file; writing the
++	     * whole host struct stat over the guest buffer
++	     * corrupts statx (different layout: ls/stat showed
++	     * garbage mode/nlink/uid/size on fake hard links)
++	     * and can undo fake_id0's uid/gid.  stx_nlink is at
++	     * offset 16 in struct statx.  */
++	    poke_uint32(tracee,
++		peek_reg(tracee, ORIGINAL, sysarg_stat)
++		+ (sysnum == PR_statx
++		    ? 16 : offsetof(struct stat, st_nlink)),
++		atoi(final + strlen(final) - 4));
+ 
+ 	    return 0;
+ 	}
+@@ -512,6 +532,7 @@
+ 		break;
+ 
+ 	    case PR_renameat:
++	    case PR_renameat2:
+ 		/*
+ 		 * int renameat(int olddirfd, const char
+ 		 * *oldpath, int newdirfd, const char
+@@ -574,7 +595,16 @@
+ 		if (status < 0)
+ 		    return status;
+ 
+-		set_sysnum(tracee, PR_symlink);
++		/* Convert to symlinkat(target, AT_FDCWD, newpath):
++		 * arm64 has no symlink(2), so PR_symlink
++		 * detranslates to SYSCALL_AVOIDER and every
++		 * link() failed with ENOENT after converting
++		 * the original file.  Paths are already
++		 * canonicalized absolute host paths.  */
++		poke_reg(tracee, SYSARG_3,
++			 peek_reg(tracee, CURRENT, SYSARG_2));
++		poke_reg(tracee, SYSARG_2, (word_t) -100);
++		set_sysnum(tracee, PR_symlinkat);
+ 		break;
+ 
+ 	    case PR_linkat:
+@@ -601,12 +631,15 @@
+ 		if (status < 0)
+ 		    return status;
+ 
++		/* symlinkat(target, AT_FDCWD, newpath), see
++		 * PR_link above: no symlink(2) on arm64.  */
++		poke_reg(tracee, SYSARG_3,
++			 peek_reg(tracee, CURRENT, SYSARG_4));
+ 		poke_reg(tracee, SYSARG_1,
+ 			 peek_reg(tracee, CURRENT, SYSARG_2));
+-		poke_reg(tracee, SYSARG_2,
+-			 peek_reg(tracee, CURRENT, SYSARG_4));
++		poke_reg(tracee, SYSARG_2, (word_t) -100);
+ 
+-		set_sysnum(tracee, PR_symlink);
++		set_sysnum(tracee, PR_symlinkat);
+ 		break;
+ 
+ 	    default:
+@@ -619,9 +652,31 @@
+ 	    return handle_sysexit_end(TRACEE(extension));
+ 	}
+ 
+-    case TRANSLATED_PATH:
++    case TRANSLATED_PATH:{
++	/* Replacing a fake hard link by its final file is
++	 * right for open/stat/lstat/readlink, but wrong for
++	 * the syscalls that manipulate the link itself:
++	 * unlink would delete the final file and leave every
++	 * link dangling, rename would move the final file,
++	 * and link would convert the final file again into a
++	 * nested .l2s chain.  Those are handled in
++	 * SYSCALL_ENTER_END (decrement/move), so keep the
++	 * link path itself here.  */
++	switch (get_sysnum(TRACEE(extension), ORIGINAL)) {
++	case PR_unlink:
++	case PR_unlinkat:
++	case PR_rename:
++	case PR_renameat:
++	case PR_renameat2:
++	case PR_link:
++	case PR_linkat:
++	    return 0;
++	default:
++	    break;
++	}
+ 	translated_path((char *) data1);
+ 	return 0;
++    }
+ 
+     default:
+ 	return 0;

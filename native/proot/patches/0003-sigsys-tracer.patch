@@ -1,0 +1,95 @@
+--- a/src/tracee/event.c
++++ b/src/tracee/event.c
+@@ -47,6 +47,8 @@
+ #include "ptrace/wait.h"
+ #include "extension/extension.h"
+ #include "execve/elf.h"
++#include "tracee/reg.h"	/* fetch_regs, poke_reg, push_regs */
++#include <signal.h>		/* siginfo_t, SIGSYS */
+ 
+ #include "attribute.h"
+ #include "compat.h"
+@@ -393,6 +395,55 @@
+     return last_exit_status;
+ }
+ 
++
++/*
++ * Opus/Android seccomp shim, tracer side (own patch).
++ *
++ * Android app seccomp filter traps syscalls outside its allow
++ * list with SIGSYS (si_code == SYS_SECCOMP).  The loader installs
++ * a SIGSYS handler in the tracee that returns -ENOSYS (see
++ * loader/loader.c), but that alone is not enough: shells and
++ * runtimes reset signal dispositions to SIG_DFL in a forked child
++ * before execve, and a blocked syscall in that window (eg.
++ * close_range while closing fds) kills the child before the
++ * loader can reinstall the handler.
++ *
++ * The tracer sees the signal-delivery stop before the tracee
++ * does, whatever the disposition is.  For a seccomp trap the
++ * kernel has already skipped the syscall, so suppressing the
++ * signal and writing -ENOSYS into the result register (x0 on
++ * aarch64) makes the guest see a plain ENOSYS failure and fall
++ * back, exactly as on a kernel without the syscall.  A SIGSYS
++ * from kill/tgkill (si_code != SYS_SECCOMP) is delivered as-is.
++ *
++ * Returns true if the signal was consumed.
++ */
++#ifndef SYS_SECCOMP
++#define SYS_SECCOMP 1
++#endif
++static bool opus_handle_sigsys(Tracee *tracee)
++{
++    siginfo_t info;
++
++    if (ptrace(PTRACE_GETSIGINFO, tracee->pid, NULL, &info) < 0)
++        return false;
++    if (info.si_code != SYS_SECCOMP)
++        return false;
++
++    VERBOSE(tracee, 2, "vpid %" PRIu64
++            ": seccomp trap on syscall %d, returning -ENOSYS",
++            tracee->vpid, info.si_syscall);
++
++    if (fetch_regs(tracee) < 0)
++        return false;
++    poke_reg(tracee, SYSARG_RESULT, (word_t) -ENOSYS);
++    /* push_regs must not restore stale ORIGINAL registers over
++     * the live ones fetched above. */
++    tracee->restore_original_regs = false;
++    (void) push_regs(tracee);
++    return true;
++}
++
+ /**
+  * For kernels >= 4.8.0
+  * Handle the current event (@tracee_status) of the given @tracee.
+@@ -611,6 +662,13 @@
+ 	    }
+ 	    break;
+ 
++	case SIGSYS:
++	    /* Android seccomp trap: consume it as -ENOSYS when it
++	     * is one (see opus_handle_sigsys), else deliver.  */
++	    if (opus_handle_sigsys(tracee))
++		signal = 0;
++	    break;
++
+ 	default:
+ 	    /* Deliver this signal as-is.  */
+ 	    break;
+@@ -843,6 +901,13 @@
+ 	    }
+ 	    break;
+ 
++	case SIGSYS:
++	    /* Android seccomp trap: consume it as -ENOSYS when it
++	     * is one (see opus_handle_sigsys), else deliver.  */
++	    if (opus_handle_sigsys(tracee))
++		signal = 0;
++	    break;
++
+ 	default:
+ 	    /* Deliver this signal as-is.  */
+ 	    break;
