@@ -23,7 +23,7 @@ the IDE uses for a native project.
 - `templates/`, `native/`, `scripts/`, `toolchain/` — support
   sources (project templates, PRoot patches, exec shims). They
   are not part of the APK.
-- `docs/` — internal engineering notes, in Portuguese.
+- `doc/` — internal engineering notes, in Portuguese.
 - `doc/` — this documentation, in English.
 
 ## Compiling inside Opus IDE

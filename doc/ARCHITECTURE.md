@@ -14,7 +14,7 @@ o motor de compilação roda dentro do app, sem JS e sem Termux.
 ## Toolchain integrada (confirmada no build e no app)
 
 - **ECJ 3.40.0** dexado, com `javax.lang.model/tools/annotation.processing`
-  relocados para `opusx.*` (ver `docs/TOOLCHAIN.md`).
+  relocados para `opusx.*` (ver `doc/TOOLCHAIN.md`).
 - **D8 8.6.2** e **apksig** dexados.
 - **aapt2** nativo arm64 como `libaapt2.so` em `jniLibs`
   (`extractNativeLibs=true`, executado de `nativeLibraryDir`).

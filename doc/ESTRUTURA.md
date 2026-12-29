@@ -55,4 +55,4 @@ categoria `console`, módulo `mcp/tools/LinuxTools`),
 sandbox, Shizuku, Console Linux (`linux/`: instalador,
 runtime proot, sessões, executor) e persistência.
 Logs (fontes build/ide/app/preview/crash/mcp, id de
-sessao, `LogReader`): mapa em `docs/LOGS.md`.
+sessao, `LogReader`): mapa em `doc/LOGS.md`.
