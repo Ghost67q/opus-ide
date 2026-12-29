@@ -19,3 +19,6 @@ app/libs.lock.json
 *.keystore
 !app/src/main/assets/toolchain/debug.keystore
 local.properties
+
+# Published APK
+!build/Opus_IDE.apk
