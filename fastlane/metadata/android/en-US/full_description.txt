@@ -1,0 +1,18 @@
+Opus IDE is an Android IDE that runs entirely on the phone. It edits, builds, previews and debugs Android projects on the device itself, with no computer and no cloud build service.
+
+Beta: Opus IDE is under active development. Expect bugs, unfinished corners and changes between versions.
+
+Features:
+- Native projects in Java, Kotlin and C/C++ (JNI/CMake), built on the device with ECJ, the Kotlin compiler, Clang/LLD, AAPT2 and D8/R8.
+- Gradle projects built with real Gradle and the Android Gradle Plugin, in the original Android Studio structure.
+- App preview inside the IDE, isolated or embedded, with a floating diagnostics panel, a mini log and a live internet on/off switch for the previewed app.
+- A Linux console: Debian 13 (arm64) under PRoot, with Bash and APT, installed on demand. No Termux or root required.
+- JavaScript plugins (QuickJS through the Linux environment) with a manifest and granular permissions.
+- A built-in MCP server (91 tools) so AI agents can inspect and drive projects, builds, preview, logs and the Linux console. Optional public access through srv.us or Cloudflare tunnels, protected by a per-client bearer token.
+
+Requirements:
+- ARM64 (arm64-v8a) device. The build is ARM64 only.
+- Android 8.0 (API 26) or newer.
+- Storage: the APK is about 44 MB, but with everything installed (toolchain, JDKs, Android SDK platforms, NDK, Gradle versions, the Debian rootfs and project caches) Opus IDE can use more than 10 GB. Pieces are downloaded on demand, only when a project needs them.
+
+Bug reports: https://discord.gg/ZUnCftEhT
