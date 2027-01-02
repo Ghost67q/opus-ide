@@ -29,9 +29,16 @@ final class PreviewMcpActions {
             owner.pendingPreviewFullscreen = true;
         }
         owner.hidePreviewEndCard();
+        // Build do preview visivel: aba Build na frente,
+        // log ao vivo da sessao unica.
+        owner.selectTab(owner.TAB_BUILD);
         Boolean override = "isolated".equals(mode) ? Boolean.TRUE
                 : "embedded".equals(mode) ? Boolean.FALSE : null;
-        boolean accepted = owner.sandboxLauncher.runInSandbox(override);
+        if ("system".equals(mode)) {
+            owner.sandboxLauncher.systemOverrideNext = true;
+        }
+        boolean accepted = owner.sandboxLauncher.runInSandbox(
+                override, "mcp", "preview_run");
         if (!accepted && fullscreen) {
             owner.pendingPreviewFullscreen = false;
         }
@@ -64,6 +71,38 @@ final class PreviewMcpActions {
             }
         }
         owner.renderExecution();
+    }
+
+    /** Internet ao vivo nos dois modos, sem reiniciar. */
+    org.json.JSONObject mcpSetInternetLive(boolean allowed) {
+        org.json.JSONObject out = new org.json.JSONObject();
+        boolean isolated = owner.sandboxLauncher.isolatedActive();
+        boolean applied = false;
+        if (isolated) {
+            owner.sandboxLauncher.isolatedClient
+                    .setNetworkAllowed(allowed);
+            applied = owner.sandboxLauncher.isolatedRunning();
+        } else if (owner.sandboxRunner.isRunning()) {
+            owner.sandboxRunner.setNetworkAllowedLive(allowed);
+            applied = true;
+        }
+        try {
+            out.put("appliedLive", applied);
+            out.put("mode", isolated ? "isolated" : "embedded");
+            out.put("internet", allowed);
+            if (!applied) {
+                out.put("appliesOn", "next preview launch");
+            }
+        } catch (Throwable ignored) {}
+        return out;
+    }
+
+    /** Para e relanca no modo atual da sessao. */
+    boolean mcpRestartPreview() {
+        boolean isolated = owner.sandboxLauncher.isolatedActive();
+        owner.stopPreviewInstance();
+        return mcpRunPreview(false,
+                isolated ? "isolated" : "embedded");
     }
 
     void mcpSimulateCrash() {

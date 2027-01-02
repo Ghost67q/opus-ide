@@ -189,7 +189,7 @@ sysroot (build não usa).
 
 ## Ambientes isolados
 
-Linux guest (proot) e plugin (qjs via proot) usam a
+Linux guest (proot) usa a
 camada só pra start/diagnóstico, com ambiente limpo do
 guest: PATH do host nunca entra. Gradle monta o
 ambiente dele via ExecEnvironment (PATH estável com

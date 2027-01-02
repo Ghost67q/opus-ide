@@ -39,8 +39,6 @@ final class BuildTabBuildRunner {
         }
         owner.building = true;
         owner.buildingProjectPath = owner.project.dir.getAbsolutePath();
-        com.opus.ide.plugins.PluginEvents.buildStarted(
-                owner.activity, owner.project);
         owner.buildLog.setLength(0);
         owner.selectTab(owner.TAB_BUILD);
         com.opus.engine.BuildEngine.clearCancel();
@@ -66,33 +64,29 @@ final class BuildTabBuildRunner {
                 // Build pesado nao pode disputar CPU com a UI.
                 android.os.Process.setThreadPriority(
                         android.os.Process.THREAD_PRIORITY_BACKGROUND);
+                // Tela/log/etapa vem do espelho da sessao
+                // unica (BuildSessionMirror); aqui so a
+                // notificacao fora do app, sem duplicar.
+                com.opus.engine.build.BuildSession.OriginScope
+                        scope = com.opus.engine.build
+                                .BuildSession.markOrigin(
+                                        "manual", "", "build",
+                                        buildingProject.config
+                                                .buildMode, "");
                 try {
                     final Models.BuildResult result = BuildEngine.build(
                             owner.activity, buildingProject,
                             new BuildEngine.Listener() {
                                 @Override
                                 public void onStep(final String step, final float f) {
-                                    owner.activity.postUi(new Runnable() {
-                                        @Override public void run() {
-                                            if (owner.activity.buildNotifications != null) {
-                                                owner.activity.buildNotifications
-                                                        .onProgress(step, f);
-                                            }
-                                            if (!owner.sameProject(buildingProject)) return;
-                                            if (owner.stepView != null) owner.stepView.setText(step);
-                                            if (owner.buildStepView != null) owner.buildStepView.setText("● " + step);
-                                            if (owner.progress != null) owner.progress.setPercent(f);
-                                        }
-                                    });
+                                    if (owner.activity.buildNotifications != null) {
+                                        owner.activity.buildNotifications
+                                                .onProgress(step, f);
+                                    }
                                 }
 
                                 @Override
                                 public void onLog(final String line) {
-                                    owner.activity.postUi(new Runnable() {
-                                        @Override public void run() {
-                                            owner.buildInstallBox.appendLog(line, buildingProject);
-                                        }
-                                    });
                                 }
                             });
                     owner.activity.postUi(new Runnable() {
@@ -131,10 +125,6 @@ final class BuildTabBuildRunner {
                                     && !waitNotificationTap) {
                                 owner.activity.installActions.installApk(result.apk);
                             }
-                            com.opus.ide.plugins.PluginEvents
-                                    .buildFinished(owner.activity,
-                                            buildingProject, true,
-                                            false, result.apk.getName());
                         }
                     });
                 } catch (final Throwable t) {
@@ -157,10 +147,6 @@ final class BuildTabBuildRunner {
                                 if (owner.progress != null) {
                                     owner.progress.setPercent(0);
                                 }
-                                com.opus.ide.plugins.PluginEvents
-                                        .buildFinished(owner.activity,
-                                                buildingProject, false,
-                                                true, "");
                                 return;
                             }
                             // Mensagem curta: o diagnostico
@@ -196,12 +182,10 @@ final class BuildTabBuildRunner {
                                 owner.activity.notice(I18n.t("s372")
                                         + shortError);
                             }
-                            com.opus.ide.plugins.PluginEvents
-                                    .buildFinished(owner.activity,
-                                            buildingProject, false,
-                                            false, shortError);
                         }
                     });
+                } finally {
+                    scope.close();
                 }
             }
         });

@@ -10,9 +10,14 @@ import cloudfare.url.TunnelState;
  * Acesso público pelo Cloudflare, com a biblioteca cloudfare-java-url
  * (Java puro, sem binário externo). Não precisa de conta.
  *
- * A sessão exportada é guardada no McpState: com ela, a URL
- * *.trycloudflare.com continua a mesma depois de reiniciar o app.
- * Quedas de conexão são tratadas pela própria biblioteca (autoReconnect).
+ * A sessão exportada vive só em memória, enquanto a Opus
+ * está aberta: ela serve pra reconectar na mesma URL numa
+ * queda dentro da mesma sessão da IDE, e nunca é gravada em
+ * disco. Fechar a IDE ou lançar um processo novo limpa a
+ * sessão e a próxima abertura gera autenticação e URL novas
+ * — reutilizar credencial de processo anterior é o que
+ * causava unauthorized no edge. Quedas de conexão são
+ * tratadas pela própria biblioteca (autoReconnect).
  */
 public final class McpCloudflare implements McpPublicTunnel {
 
@@ -29,9 +34,29 @@ public final class McpCloudflare implements McpPublicTunnel {
     private volatile String status = STOPPED;
     private volatile String url = "";
     private volatile String lastError = "";
+    // Sessão só em memória (ver classe): nunca vai pro disco.
+    private volatile String sessionMemory = "";
 
     McpCloudflare(McpManager manager) {
         this.manager = manager;
+        // Processo novo: apaga a sessão que versões anteriores
+        // persistiam no state.json (e no .bak na próxima
+        // gravação), pra ela nunca ser restaurada.
+        synchronized (manager.state) {
+            if (manager.state.data.has(SESSION_KEY)) {
+                manager.state.data.remove(SESSION_KEY);
+                manager.state.save();
+                // 2a gravacao: o .bak da 1a ainda era a copia
+                // com a sessao; agora o .bak tambem fica limpo.
+                manager.state.save();
+            }
+        }
+    }
+
+    /** Fechar a IDE: esquece a sessão; próxima abertura gera URL nova. */
+    void clearSession() {
+        sessionMemory = "";
+        url = "";
     }
 
     @Override public String status() { return status; }
@@ -124,13 +149,13 @@ public final class McpCloudflare implements McpPublicTunnel {
                     return;
                 }
                 tunnel = opened;
-                manager.state.put(SESSION_KEY, opened.exportSession());
+                sessionMemory = opened.exportSession();
                 setState(CONNECTED, opened.publicUrl(), "");
                 // A biblioteca reconecta sozinha nas quedas, mas
                 // se ela fechar/falhar de vez (CLOSED/FAILED)
                 // ninguem reabria: status ficava CONNECTED com
                 // URL defasada e nada respondia. Supervisiona e
-                // reabre com a sessao salva (mesma URL).
+                // reabre com a sessao em memoria (mesma URL).
                 while (isCurrent(gen)) {
                     TunnelState state = opened.state();
                     if (state == TunnelState.CLOSED
@@ -147,7 +172,18 @@ public final class McpCloudflare implements McpPublicTunnel {
                 sleepQuietly(RETRY_MS);
             } catch (TunnelException e) {
                 if (!isCurrent(gen)) return;
-                if (!e.isRetryable()) manager.state.put(SESSION_KEY, "");
+                if (isStaleSession(e)) {
+                    // Edge recusou a credencial (unauthorized):
+                    // esquece a sessao e tenta de novo ja, com
+                    // autenticacao nova e URL nova, em vez de
+                    // insistir na credencial velha a cada retry.
+                    sessionMemory = "";
+                    setState(RECONNECTING, "",
+                            "sessao Cloudflare recusada; gerando URL nova");
+                    sleepQuietly(1000);
+                    continue;
+                }
+                if (!e.isRetryable()) sessionMemory = "";
                 setState(RECONNECTING, "", describe(e));
                 sleepQuietly(e.getRetryAfterMs() > 0 ? e.getRetryAfterMs() : RETRY_MS);
             } catch (Throwable t) {
@@ -187,9 +223,20 @@ public final class McpCloudflare implements McpPublicTunnel {
                         }
                     }
                 });
-        String saved = manager.state.data.optString(SESSION_KEY, "");
-        if (!saved.isEmpty()) builder.session(saved);
+        String saved = sessionMemory;
+        if (saved != null && !saved.isEmpty()) builder.session(saved);
         return builder.build();
+    }
+
+    /** Credencial recusada pelo edge: sessao velha nao serve mais. */
+    private static boolean isStaleSession(TunnelException e) {
+        if (e.getCode() == TunnelException.Code.EDGE_REJECTED) {
+            return true;
+        }
+        String message = describe(e).toLowerCase(java.util.Locale.US);
+        return message.contains("unauthorized")
+                || message.contains("401")
+                || message.contains("403");
     }
 
     private static String describe(Throwable t) {

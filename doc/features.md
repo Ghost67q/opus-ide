@@ -45,8 +45,11 @@ assumed unsupported or unfinished.
   process PSS, a mini log of the app's printed output, and a live
   internet on/off switch that applies without restarting.
 - Virtual environment controls: internet, cache and RAM limits,
-  and receive/emit toggles (sensors, volume keys, sound,
-  vibration, orientation, clipboard, notifications).
+  receive/emit toggles (sensors, volume keys, sound, vibration,
+  orientation, clipboard) and per-resource controls (location,
+  camera, microphone, Bluetooth, notifications: enabled,
+  simulated/real, consent). Compatibility matrix with honest
+  limits in doc/COMPATIBILIDADE.md (Portuguese).
 - Logger fed by injected debug output from the app, in preview
   and in the installed APK.
 
@@ -59,19 +62,9 @@ assumed unsupported or unfinished.
 - Line-based terminal (no PTY): full-screen programs such as vim
   and htop do not work.
 
-## Plugins
-
-- JavaScript plugins running on QuickJS, provided through the
-  Linux environment. Without the Linux environment, plugins do
-  not run.
-- Manifest with permissions (none granted by default), storage,
-  events, commands, editor and build/preview APIs, and an
-  HTML/CSS interface in a shared WebView.
-- Install from a zip file or a repository link.
-
 ## MCP server
 
-- Built-in MCP server with 91 tools for AI agents: projects,
+- Built-in MCP server with 109 tools for AI agents: projects,
   files, build, preview inspection and actions, logs, sandbox
   files and permissions, cache and the Linux console.
 - Bearer token always required, with per-client permissions

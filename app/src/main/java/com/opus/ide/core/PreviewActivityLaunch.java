@@ -47,7 +47,13 @@ final class PreviewActivityLaunch {
             owner.runner = newRunner;
             PreviewSession.runner = newRunner;
         }
-        installListeners(newRunner, launchToken);
+        // Estado de recursos/permissoes desta sessao:
+        // nasce no prepare, o dialog de recurso le dele
+        // (simulado x real) e devolve o consentimento.
+        final SandboxPermissions[] sessionState =
+                new SandboxPermissions[1];
+        installListeners(newRunner, launchToken,
+                sessionState);
         final String projectKey = config.getString(
                 PreviewProtocol.KEY_PROJECT_KEY);
         final String projectDirPath = config.getString(
@@ -71,7 +77,8 @@ final class PreviewActivityLaunch {
         Thread thread = new Thread(new Runnable() {
             @Override public void run() {
                 prepareAndLaunch(config, newRunner,
-                        launchToken, previousPrepare);
+                        launchToken, previousPrepare,
+                        sessionState);
             }
         }, "opus-preview-prepare");
         thread.setDaemon(true);
@@ -81,7 +88,8 @@ final class PreviewActivityLaunch {
 
     void prepareAndLaunch(final Bundle config,
             final SandboxRunner launchRunner,
-            final String launchToken, Thread previous) {
+            final String launchToken, Thread previous,
+            final SandboxPermissions[] sessionState) {
         // Preparação anterior cancelada ainda saindo: espera
         // ela terminar pra não extrair o mesmo pacote em
         // paralelo no mesmo storage.
@@ -167,6 +175,15 @@ final class PreviewActivityLaunch {
                                     PreviewProtocol
                                             .KEY_NOTIFICATIONS,
                                     false));
+            // Estado de recursos do launch manda mais que
+            // a migracao do construtor.
+            String resourceState = config.getString(
+                    PreviewProtocol.KEY_RESOURCES);
+            if (resourceState != null) {
+                permissions.applyResourceStateSnapshot(
+                        resourceState);
+            }
+            sessionState[0] = permissions;
             final SandboxRunner kept = owner.keptRunner;
             final SandboxRunner.Prepared prepared =
                     launchRunner.prepare(owner,
@@ -256,7 +273,7 @@ final class PreviewActivityLaunch {
                                 old.cancelPending();
                             } catch (Throwable ignored) {}
                             try {
-                                old.stopWithReason(
+                                old.stopManualWithReason(
                                         "sessao substituida"
                                                 + " por novo"
                                                 + " launch");
@@ -397,7 +414,8 @@ final class PreviewActivityLaunch {
 
     void installListeners(
             final SandboxRunner sessionRunner,
-            final String launchToken) {
+            final String launchToken,
+            final SandboxPermissions[] sessionState) {
         sessionRunner.setDecorListener(
                 new SandboxRunner.DecorListener() {
                     @Override public void onDecorChanged(
@@ -487,6 +505,56 @@ final class PreviewActivityLaunch {
                                 } catch (Throwable ignored) {}
                             }
                         };
+                    }
+                });
+        // Permissao de recurso do guest: dialog da IDE
+        // nesta Activity; recurso real pede a permissao
+        // do sistema pra IDE antes de conceder
+        // (GuestPermissionDialog). Permitir grava o
+        // consentimento no snapshot e avisa a IDE pra
+        // persistir (prefs nao sincronizam entre
+        // processos).
+        sessionRunner.setPermissionRequestListener(
+                new SandboxRunner
+                        .PermissionRequestListener() {
+                    @Override public Runnable
+                            onPermissionRequest(
+                                    String[] resourceIds,
+                                    String[] permissions,
+                                    final Runnable onAllow,
+                                    Runnable onDeny) {
+                        return GuestPermissionDialog.show(
+                                owner, sessionState[0],
+                                resourceIds, permissions,
+                                new Runnable() {
+                                    @Override public void
+                                            run() {
+                                        onAllow.run();
+                                        SandboxPermissions
+                                                state =
+                                                sessionState[0];
+                                        if (state == null) {
+                                            return;
+                                        }
+                                        Bundle data =
+                                                new Bundle();
+                                        data.putString(
+                                                PreviewProtocol
+                                                        .KEY_PROJECT_KEY,
+                                                PreviewSession
+                                                        .projectKey());
+                                        data.putString(
+                                                PreviewProtocol
+                                                        .KEY_RESOURCES,
+                                                state
+                                                        .resourceStateSnapshot());
+                                        PreviewSession.send(
+                                                PreviewProtocol
+                                                        .MSG_RESOURCE_GRANTED,
+                                                data);
+                                    }
+                                },
+                                onDeny);
                     }
                 });
     }

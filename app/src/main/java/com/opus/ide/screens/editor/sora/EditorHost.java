@@ -6,13 +6,9 @@ import android.view.MotionEvent;
 import android.widget.FrameLayout;
 
 import com.opus.engine.Prefs;
-import com.opus.ide.plugins.PluginSyntaxRegistry;
 import com.opus.ui.theme.Theme;
 
 import java.io.File;
-import java.util.Collections;
-import java.util.Set;
-import java.util.WeakHashMap;
 
 import io.github.rosemoe.sora.event.ContentChangeEvent;
 import io.github.rosemoe.sora.event.EventReceiver;
@@ -39,11 +35,6 @@ import io.github.rosemoe.sora.widget.component.EditorAutoCompletion;
  */
 public final class EditorHost extends FrameLayout implements Theme.Aware {
 
-    /** Editores vivos, pra recolorir quando plugin registra sintaxe. */
-    private static final Set<EditorHost> INSTANCES =
-            Collections.newSetFromMap(
-                    new WeakHashMap<EditorHost, Boolean>());
-
     private final CodeEditor editor;
     private File file;
     private String languageKey = "";
@@ -52,7 +43,6 @@ public final class EditorHost extends FrameLayout implements Theme.Aware {
 
     public EditorHost(Context context) {
         super(context);
-        INSTANCES.add(this);
         editor = new CodeEditor(context);
         addView(editor, new LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
@@ -90,26 +80,15 @@ public final class EditorHost extends FrameLayout implements Theme.Aware {
 
     public void setFile(File newFile) {
         file = newFile;
-        // Versao do registro de sintaxe de plugin entra na
-        // chave: registro novo recolori sem fechar o arquivo.
         String key = (newFile == null ? "" : newFile.getName())
                 + "|" + Prefs.editorHighlight(getContext())
-                + "|" + Prefs.editorSyntaxColor(getContext())
-                + "|" + PluginSyntaxRegistry.version(getContext());
+                + "|" + Prefs.editorSyntaxColor(getContext());
         if (key.equals(languageKey)) return;
         languageKey = key;
         editor.setEditorLanguage(EditorLanguageAdapter.forFile(
                 getContext(), newFile,
                 Prefs.editorHighlight(getContext()),
                 Prefs.editorSyntaxColor(getContext())));
-    }
-
-    /** Plugin registrou sintaxe: editores abertos recolorem ja. */
-    public static void refreshLanguages() {
-        for (EditorHost host : INSTANCES) {
-            host.languageKey = "";
-            host.setFile(host.file);
-        }
     }
 
     public void setCode(String code) {

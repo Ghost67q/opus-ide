@@ -7,8 +7,7 @@ Features:
 - Gradle projects built with real Gradle and the Android Gradle Plugin, in the original Android Studio structure.
 - App preview inside the IDE, isolated or embedded, with a floating diagnostics panel, a mini log and a live internet on/off switch for the previewed app.
 - A Linux console: Debian 13 (arm64) under PRoot, with Bash and APT, installed on demand. No Termux or root required.
-- JavaScript plugins (QuickJS through the Linux environment) with a manifest and granular permissions.
-- A built-in MCP server (91 tools) so AI agents can inspect and drive projects, builds, preview, logs and the Linux console. Optional public access through srv.us or Cloudflare tunnels, protected by a per-client bearer token.
+- A built-in MCP server (109 tools) so AI agents can inspect and drive projects, builds, preview, logs and the Linux console. Optional public access through srv.us or Cloudflare tunnels, protected by a per-client bearer token.
 
 Requirements:
 - ARM64 (arm64-v8a) device. The build is ARM64 only.

@@ -8,7 +8,7 @@ import java.io.File;
 
 /**
  * Liga o guest Linux (proot) num ambiente de processo:
- * ELF estrangeiro glibc/musl que um plugin baixar no meio
+ * ELF estrangeiro glibc/musl que uma ferramenta baixar no meio
  * do build (protoc estatico, ferramenta dinamica ld-linux)
  * executa via proot em vez de morrer no linker64/kernel.
  * Quem configura e a IDE (preparacao), quem baixa e resolve

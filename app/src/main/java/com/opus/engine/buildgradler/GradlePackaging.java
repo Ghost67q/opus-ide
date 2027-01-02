@@ -22,7 +22,8 @@ final class GradlePackaging {
 
     static Models.BuildResult packageApk(
             GradleBuildPlan plan) throws Exception {
-        File apk = GradleSync.findApk(plan.work, plan.task);
+        File apk = GradleApkFind.findApk(plan.work,
+                plan.task, plan.apkSnapshot);
         if (apk == null) {
             // So split de outra arquitetura: copia o
             // artefato, avisa nomeado e falha -- nunca
@@ -70,11 +71,10 @@ final class GradlePackaging {
             File staleUnsigned = new File(outDir,
                     apk.getName());
             if (staleUnsigned.isFile()) staleUnsigned.delete();
-        } else if (!copy.isFile()
-                || copy.length() != apk.length()
-                || copy.lastModified() < apk.lastModified()) {
-            // Build repetido sem mudanca: APK identico ja
-            // esta na saida, nao recopia.
+        } else {
+            // Sempre copia: tamanho+mtime iguais nao
+            // provam mesmo APK, e saida velha com nome
+            // certo era entregue como build novo.
             Files.copy(apk, copy);
             copy.setLastModified(apk.lastModified());
         }
@@ -86,14 +86,9 @@ final class GradlePackaging {
                 visibleDir.mkdirs();
                 File visible = new File(visibleDir,
                         copy.getName());
-                if (!visible.isFile()
-                        || visible.length() != copy.length()
-                        || visible.lastModified()
-                                < copy.lastModified()) {
-                    Files.copy(copy, visible);
-                    visible.setLastModified(
-                            copy.lastModified());
-                }
+                Files.copy(copy, visible);
+                visible.setLastModified(
+                        copy.lastModified());
                 plan.log.onLog(EngineTexts.t("s_tx_eng_194", "  copia em build/: {0}",
                         visible.getAbsolutePath()));
             } catch (Throwable copyError) {

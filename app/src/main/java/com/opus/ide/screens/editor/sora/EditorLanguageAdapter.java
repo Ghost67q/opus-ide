@@ -5,8 +5,6 @@ import android.content.Context;
 import java.io.File;
 import java.util.Locale;
 
-import com.opus.ide.plugins.PluginSyntaxRegistry;
-import com.opus.ide.screens.editor.sora.syntax.LineTokenizer;
 import com.opus.ide.screens.editor.sora.syntax.SyntaxKind;
 import com.opus.ide.screens.editor.sora.syntax.SyntaxLanguage;
 
@@ -36,13 +34,6 @@ public final class EditorLanguageAdapter {
                 syntaxColorEnabled);
     }
 
-    /**
-     * Com contexto, extensao sem linguagem da casa cai
-     * nas cores registradas por plugin
-     * (editor.registerSyntax, registro persistido).
-     * Linguagem da casa sempre ganha: plugin nao
-     * sequestra .java/.kt/.xml etc.
-     */
     public static Language forFile(Context ctx, File file,
             boolean highlightEnabled,
             boolean syntaxColorEnabled) {
@@ -56,13 +47,6 @@ public final class EditorLanguageAdapter {
         SyntaxKind kind = syntaxColorEnabled
                 ? kindOf(name) : null;
         if (kind != null) return new SyntaxLanguage(kind);
-        if (ctx != null && syntaxColorEnabled) {
-            LineTokenizer tokenizer = PluginSyntaxRegistry
-                    .tokenizerFor(ctx, file.getName());
-            if (tokenizer != null) {
-                return new SyntaxLanguage(tokenizer);
-            }
-        }
         return new EmptyLanguage();
     }
 

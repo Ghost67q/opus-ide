@@ -4,6 +4,9 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Navegador MCP: WebView visible/headless em overlay;
+         concedida pelo usuario na tela do sistema. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Toggle Vibracao do Ambiente virtual: guest so
@@ -14,6 +17,23 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
+    <!-- Recursos do preview em modo real (location/
+         camera/microphone/bluetooth): declaradas pra IDE
+         poder pedir ao Android quando o usuario permite
+         o recurso real no dialog do guest. Nada e pedido
+         na abertura; simulado nao usa nenhuma. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
+    <uses-permission android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN"
+        android:maxSdkVersion="30" />
 
     <queries>
         <package android:name="moe.shizuku.privileged.api" />
@@ -113,6 +133,12 @@
 
         <receiver
             android:name="com.opus.engine.InstallReceiver"
+            android:exported="false" />
+
+        <!-- Aprovar/Recusar da notificação de permissão MCP
+             (usuário fora da IDE). -->
+        <receiver
+            android:name=".core.McpNotificationReceiver"
             android:exported="false" />
 
         <!-- Sessão da IDE em segundo plano: foreground

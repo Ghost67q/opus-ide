@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageItemInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ProviderInfo;
 import android.content.pm.ResolveInfo;
@@ -286,6 +287,33 @@ public final class SandboxPackageManager extends PackageManager {
     public boolean shouldShowRequestPermissionRationale(
     String permission) { return state.shouldShowRequestPermissionRationale(permission); }
 
+    // Ocultos do fluxo requestPermissions (fora do
+    // android.jar, sem @Override de proposito, como
+    // loadItemIcon): sem eles Activity.requestPermissions
+    // crashava no guest antes da interceptacao.
+    public String getPermissionControllerPackageName() { return state.getPermissionControllerPackageName(); }
+
+    public Intent buildRequestPermissionsIntent(
+    String[] permissions) { return state.buildRequestPermissionsIntent(permissions); }
+
+    public boolean arePermissionsIndividuallyControlled() { return state.arePermissionsIndividuallyControlled(); }
+
+    public int getPermissionFlags(String permission,
+    String packageName,
+    android.os.UserHandle user) { return state.getPermissionFlags(permission, packageName, user); }
+
+    public void updatePermissionFlags(String permission,
+    String packageName, int flagMask, int flagValues,
+    android.os.UserHandle user) { state.updatePermissionFlags(permission, packageName, flagMask, flagValues, user); }
+
+    public void grantRuntimePermission(String packageName,
+    String permission,
+    android.os.UserHandle user) { state.grantRuntimePermission(packageName, permission, user); }
+
+    public void revokeRuntimePermission(String packageName,
+    String permission,
+    android.os.UserHandle user) { state.revokeRuntimePermission(packageName, permission, user); }
+
     @Override public int checkSignatures(String first,
     String second) { return state.checkSignatures(first, second); }
 
@@ -362,6 +390,24 @@ public final class SandboxPackageManager extends PackageManager {
 
     @Override public Drawable getActivityLogo(Intent intent)
     throws NameNotFoundException { return labels.getActivityLogo(intent); }
+
+    // loadItemIcon/loadUnbadgedItemIcon sao abstratos
+    // ocultos do framework (fora do android.jar): sem
+    // implementar, ResolveInfo.loadIcon do menu de
+    // selecao do Chromium estourava AbstractMethodError
+    // e fechava o preview. Sem @Override de proposito.
+    public Drawable loadItemIcon(PackageItemInfo item,
+    ApplicationInfo appInfo) { return labels.loadItemIcon(item, appInfo); }
+
+    public Drawable loadUnbadgedItemIcon(
+    PackageItemInfo item,
+    ApplicationInfo appInfo) { return labels.loadItemIcon(item, appInfo); }
+
+    public Drawable loadItemLogo(PackageItemInfo item,
+    ApplicationInfo appInfo) { return labels.loadItemLogo(item, appInfo); }
+
+    public Drawable loadItemBanner(PackageItemInfo item,
+    ApplicationInfo appInfo) { return labels.loadItemBanner(item, appInfo); }
 
     @Override public Drawable getDrawable(String packageName,
     int resid,

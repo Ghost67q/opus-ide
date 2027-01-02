@@ -192,7 +192,29 @@ public final class SettingsInstallSection {
                     });
             card.addView(host.notificationsRow, UiLayout.matchWrap());
         }
+        card.addView(UiLayout.divider(host.activity));
+        host.overlayPermissionRow = UiRows.valueRow(host.activity,
+                I18n.t("s_overlay_title"),
+                I18n.t("s_overlay_desc"),
+                Settings.canDrawOverlays(host.activity)
+                        ? I18n.t("s_ui_allowed") : I18n.t("s_ui_denied"),
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        openOverlaySettings();
+                    }
+                });
+        card.addView(host.overlayPermissionRow, UiLayout.matchWrap());
         return card;
+    }
+
+    void openOverlaySettings() {
+        try {
+            host.activity.startActivity(new Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + host.activity.getPackageName())));
+        } catch (Exception e) {
+            host.activity.notice(I18n.t("s127") + MainActivity.messageOf(e));
+        }
     }
 
     void openAllFilesSettings() {

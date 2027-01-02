@@ -118,6 +118,30 @@ final class SandboxContextNavigation {
 
     public boolean bindService(Intent intent,
                                ServiceConnection conn, int flags) {
+        // Servico de processo do Chromium (renderer/gpu):
+        // e do framework/WebView, nao do guest. Contido no
+        // guest ele nunca conecta e o init do WebView trava
+        // a thread principal. Vai pro host real.
+        if (intent != null && intent.getComponent() != null
+                && intent.getComponent().getClassName()
+                        .startsWith("org.chromium.")) {
+            // O servico de processo do Chromium e declarado
+            // no pacote do host/provedor, nunca no pacote
+            // fake do guest: intent apontando pro guest
+            // nunca conecta e o init espera pra sempre.
+            Intent hostIntent = intent;
+            String pkg = intent.getComponent().getPackageName();
+            if (pkg != null && pkg.equals(ctx.getPackageName())
+                    && ctx.shared.hostPackageName != null
+                    && !ctx.shared.hostPackageName.isEmpty()) {
+                hostIntent = new Intent(intent);
+                hostIntent.setComponent(new ComponentName(
+                        ctx.shared.hostPackageName,
+                        intent.getComponent().getClassName()));
+            }
+            return ctx.hostBase().bindService(
+                    hostIntent, conn, flags);
+        }
         if (ctx.shared.host != null) {
             return ctx.shared.host.bindGuestService(intent, conn,
                     flags);
@@ -133,8 +157,15 @@ final class SandboxContextNavigation {
     }
 
     public void unbindService(ServiceConnection conn) {
-        if (ctx.shared.host != null) {
-            ctx.shared.host.unbindGuestService(conn);
+        // Bind do Chromium foi pro host real (acima): se o
+        // guest nao conhece a conexao, desfaz no host.
+        try {
+            if (ctx.shared.host != null) {
+                ctx.shared.host.unbindGuestService(conn);
+            }
+        } catch (Throwable e) {
+            try { ctx.hostBase().unbindService(conn); }
+            catch (Throwable ignored) {}
         }
     }
 

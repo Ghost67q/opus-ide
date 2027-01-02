@@ -47,6 +47,7 @@ final class SandboxPermissionsTool {
                             "AndroidManifest.xml"));
             declared.addAll(manifest.permissions);
         } catch (Throwable ignored) {}
+        Boolean internetLive = null;
         if ("sandbox_permissions_set".equals(name)) {
             boolean changed = false;
             if (args.has("permission")) {
@@ -74,13 +75,13 @@ final class SandboxPermissionsTool {
                 }
             }
             if (args.has("network")) {
-                permissions.setNetworkAllowed(
-                        args.optBoolean("network", false));
+                internetLive = args.optBoolean("network", false);
+                permissions.setNetworkAllowed(internetLive);
                 changed = true;
             }
             if (args.has("internet")) {
-                permissions.setNetworkAllowed(
-                        args.optBoolean("internet", false));
+                internetLive = args.optBoolean("internet", false);
+                permissions.setNetworkAllowed(internetLive);
                 changed = true;
             }
             if (args.has("cacheLimitMb")) {
@@ -105,6 +106,30 @@ final class SandboxPermissionsTool {
                             + " (0 = unlimited, max 4096)");
                 }
                 permissions.setRamLimitMb(mb);
+                changed = true;
+            }
+            if (args.has("cacheLimitDeltaMb")) {
+                int current = permissions.cacheLimitMb();
+                if (current > 0) {
+                    int mb = Math.max(0, Math.min(4096,
+                            current + args.optInt(
+                                    "cacheLimitDeltaMb", 0)));
+                    permissions.setCacheLimitMb(mb);
+                    if (mb > 0) {
+                        new SandboxStorage(manager.ctx, key)
+                                .pruneCache(mb * 1048576L);
+                    }
+                }
+                changed = true;
+            }
+            if (args.has("ramLimitDeltaMb")) {
+                int current = permissions.ramLimitMb();
+                if (current > 0) {
+                    int mb = Math.max(0, Math.min(4096,
+                            current + args.optInt(
+                                    "ramLimitDeltaMb", 0)));
+                    permissions.setRamLimitMb(mb);
+                }
                 changed = true;
             }
             // Toggles do Ambiente virtual (contrato
@@ -138,6 +163,40 @@ final class SandboxPermissionsTool {
                 }
                 changed = true;
             }
+            // Recursos: resources:{id:{enabled,
+            // simulated,granted}} e/ou resource+axes.
+            // Desativar limpa consentimento (regra do
+            // SandboxPermissions); ordem enabled ->
+            // simulated -> granted pra granted valer.
+            Object resourcesArg = args.opt("resources");
+            if (resourcesArg instanceof JSONObject) {
+                JSONObject resources =
+                        (JSONObject) resourcesArg;
+                java.util.Iterator<String> ids =
+                        resources.keys();
+                while (ids.hasNext()) {
+                    String id = ids.next();
+                    JSONObject axes =
+                            resources.optJSONObject(id);
+                    if (axes == null) {
+                        throw new Exception(
+                                "resources." + id
+                                        + " must be an"
+                                        + " object");
+                    }
+                    applyResource(permissions, id, axes);
+                    changed = true;
+                }
+            } else if (resourcesArg != null) {
+                throw new Exception(
+                        "resources must be an object");
+            }
+            if (args.has("resource")) {
+                String id = args.optString("resource",
+                        "").trim();
+                applyResource(permissions, id, args);
+                changed = true;
+            }
             if (args.optBoolean("clearCache", false)) {
                 new SandboxStorage(manager.ctx, key)
                         .clearCache();
@@ -146,8 +205,11 @@ final class SandboxPermissionsTool {
             if (!changed) {
                 throw new Exception("Nothing to set: pass"
                         + " permission+granted, permissions[],"
-                        + " internet, cacheLimitMb, ramLimitMb"
-                        + " or clearCache");
+                        + " internet, cacheLimitMb, ramLimitMb,"
+                        + " ramLimitDeltaMb, cacheLimitDeltaMb"
+                        + " resources, resource+enabled/"
+                        + "simulated/granted or"
+                        + " clearCache");
             }
         }
         JSONArray declaredJson = new JSONArray();
@@ -194,11 +256,62 @@ final class SandboxPermissionsTool {
                 permissions.notificationsAllowed());
         out.put("notificationsAllowed",
                 permissions.notificationsAllowed());
+        JSONObject resourcesOut = new JSONObject();
+        for (String id
+                : SandboxPermissions.RESOURCE_IDS) {
+            resourcesOut.put(id, new JSONObject()
+                    .put("enabled", permissions
+                            .resourceEnabled(id))
+                    .put("simulated", permissions
+                            .resourceSimulated(id))
+                    .put("granted", permissions
+                            .resourceGranted(id)));
+        }
+        out.put("resources", resourcesOut);
         SandboxStorage storage =
                 new SandboxStorage(manager.ctx, key);
         out.put("cacheBytes", storage.cacheSize());
         out.put("sandboxBytes", storage.totalSize());
-        out.put("appliesOn", "next preview launch");
+        if (internetLive != null && manager.host != null) {
+            JSONObject live = manager.host
+                    .previewSetInternetLive(internetLive);
+            out.put("internetAppliedLive",
+                    live.optBoolean("appliedLive", false));
+            out.put("appliesOn", live.optBoolean(
+                    "appliedLive", false)
+                    ? "live" : "next preview launch");
+        } else {
+            out.put("appliesOn", "next preview launch");
+        }
         return out;
+    }
+
+    /** Um recurso do set: id conhecido, eixos
+     *  booleanos quando presentes. */
+    private static void applyResource(
+            SandboxPermissions permissions, String id,
+            JSONObject axes) throws Exception {
+        boolean known = false;
+        for (String one
+                : SandboxPermissions.RESOURCE_IDS) {
+            if (one.equals(id)) known = true;
+        }
+        if (!known) {
+            throw new Exception("Unknown resource: " + id
+                    + " (location, camera, microphone,"
+                    + " bluetooth, notifications)");
+        }
+        if (axes.has("enabled")) {
+            permissions.setResourceEnabled(id,
+                    axes.optBoolean("enabled", true));
+        }
+        if (axes.has("simulated")) {
+            permissions.setResourceSimulated(id,
+                    axes.optBoolean("simulated", true));
+        }
+        if (axes.has("granted")) {
+            permissions.setResourceGranted(id,
+                    axes.optBoolean("granted", false));
+        }
     }
 }

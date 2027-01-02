@@ -96,87 +96,6 @@ public final class EditorScreen {
         return dirty;
     }
 
-    // ---------- host de plugins (editor.*) ----------
-    // Chamado na thread da UI pelo PluginHostImpl, com a
-    // permissao ja conferida pela engine. So arquivo
-    // aberto (aba ativa ou guardada): ler/escrever outro
-    // caminho e files.* com a permissao propria.
-
-    /** Projeto do editor aberto, ou null. */
-    public Models.ProjectInfo currentProject() {
-        return project;
-    }
-
-    /** Aba ativa carregada (texto real, nao o placeholder). */
-    public boolean isLoaded() {
-        return activeTab != null && activeTab.loaded
-                && !loading;
-    }
-
-    /** Texto da aba do arquivo, ou null se nao aberto. */
-    public String textOf(File target) {
-        Tab tab = target == null ? null : findTab(target);
-        if (tab == null || !tab.loaded) return null;
-        if (tab == activeTab && editor != null) {
-            return editor.getCode();
-        }
-        return tab.text == null ? "" : tab.text;
-    }
-
-    /** Troca o texto da aba aberta e marca alterado. */
-    public boolean setTextOf(File target, String text) {
-        Tab tab = target == null ? null : findTab(target);
-        if (tab == null || !tab.loaded) return false;
-        String value = text == null ? "" : text;
-        tab.text = value;
-        tab.dirty = true;
-        if (tab == activeTab && editor != null) {
-            loading = true;
-            editor.setCode(value);
-            loading = false;
-            setDirty(true);
-        }
-        refreshTabs();
-        com.opus.ide.plugins.PluginEvents.editorChanged(
-                activity, project, tab.file, value.length());
-        return true;
-    }
-
-    /** Insere no cursor da aba ativa. */
-    public boolean insertText(String text) {
-        if (!isLoaded() || editor == null) return false;
-        editor.insertAtCursor(text == null ? "" : text);
-        updateStatus();
-        return true;
-    }
-
-    /** Substitui a selecao da aba ativa. */
-    public boolean replaceSelection(String text) {
-        if (!isLoaded() || editor == null) return false;
-        editor.replaceSelection(text == null ? "" : text);
-        updateStatus();
-        return true;
-    }
-
-    /** Selecao 0-based da aba ativa, ou null. */
-    public int[] selectionRange() {
-        if (editor == null || activeTab == null) return null;
-        try {
-            return editor.selectionRange();
-        } catch (Throwable t) {
-            return null;
-        }
-    }
-
-    public String selectedText() {
-        if (editor == null || activeTab == null) return "";
-        try {
-            return editor.selectedText();
-        } catch (Throwable t) {
-            return "";
-        }
-    }
-
     /** Linha/coluna do cursor (1-based) pra sessão salva. */
     public int[] cursorLineColumn() {
         if (editor == null) return new int[]{1, 1};
@@ -299,8 +218,6 @@ public final class EditorScreen {
             tabs.add(tab);
         }
         activate(tab);
-        com.opus.ide.plugins.PluginEvents.editorOpened(
-                activity, project, file);
     }
 
     private Tab findTab(File target) {
@@ -417,23 +334,11 @@ public final class EditorScreen {
             @Override public void run() {
                 if (loading) return;
                 setDirty(true);
-                // Payload enxuto (caminho/tamanho): o
-                // texto o plugin pede com editor.getText.
-                // Debounce e da engine.
-                com.opus.ide.plugins.PluginEvents
-                        .editorChanged(activity, project,
-                                file, editor.codeLength());
             }
         });
         editor.setOnSelectionChanged(new Runnable() {
             @Override public void run() {
                 updateStatus();
-                if (loading) return;
-                int[] range = selectionRange();
-                if (range == null) return;
-                com.opus.ide.plugins.PluginEvents
-                        .editorSelection(activity, project,
-                                file, range);
             }
         });
         root.addView(editor, new LinearLayout.LayoutParams(
@@ -706,59 +611,6 @@ public final class EditorScreen {
                                 UiRows.copy(activity, I18n.t("s122"), editor.getCode());
                             }
                         }}));
-        // contributes.menus com comando real entra no fim
-        // do menu do editor (superficie real); invocar
-        // inicia o plugin parado antes, fora da UI.
-        try {
-            com.opus.ide.plugins.PluginManager manager =
-                    com.opus.ide.plugins.PluginManager
-                            .get(activity);
-            for (final com.opus.ide.plugins.PluginManager
-                    .CommandEntry command
-                    : manager.listMenuCommands()) {
-                labels.add(command.title + " · "
-                        + command.pluginName);
-                actions.add(new Runnable() {
-                    @Override public void run() {
-                        manager.invokeCommandAsync(command,
-                                new com.opus.ide.plugins
-                                        .PluginManager
-                                        .CommandCallback() {
-                            @Override public void onResult(
-                                    com.opus.ide.plugins
-                                            .PluginManager
-                                            .CommandEntry done,
-                                    Object value) {
-                                String result = value == null
-                                        ? "" : String
-                                                .valueOf(value)
-                                                .trim();
-                                activity.notice(result.isEmpty()
-                                        ? I18n.t("s_plugin_command_done")
-                                                .replace("{0}",
-                                                        done.title)
-                                        : done.title + ": "
-                                                + (result.length() > 200
-                                                        ? result.substring(0, 200) + "…"
-                                                        : result));
-                            }
-
-                            @Override public void onError(
-                                    com.opus.ide.plugins
-                                            .PluginManager
-                                            .CommandEntry done,
-                                    String error) {
-                                activity.notice(I18n.t(
-                                        "s_plugin_command_error")
-                                        .replace("{0}",
-                                                done.title)
-                                        + " " + error);
-                            }
-                        });
-                    }
-                });
-            }
-        } catch (Throwable ignored) {}
         Dialogs.menu(activity,
                 file == null ? "Editor" : file.getName(),
                 labels.toArray(new String[0]),
@@ -881,10 +733,6 @@ public final class EditorScreen {
                             tab.dirty = false;
                             if (tab == activeTab) setDirty(false);
                             refreshTabs();
-                            com.opus.ide.plugins
-                                    .PluginEvents.editorSaved(
-                                            activity, project,
-                                            target);
                             if (notice) {
                                 activity.notice(
                                         I18n.t("s_ui_saved_2") + target.getName());

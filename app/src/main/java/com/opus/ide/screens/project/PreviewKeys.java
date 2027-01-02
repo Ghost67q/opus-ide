@@ -9,6 +9,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import com.opus.engine.AndroidLogger;
+import com.opus.engine.BuildCache;
 import com.opus.engine.BuildEngine;
 import com.opus.engine.Files;
 import com.opus.engine.Models;
@@ -112,7 +113,10 @@ public final class PreviewKeys {
     // conteudo (cobertura j$) + preview.apk velho apagado
     // no fallback; pacote montado pela logica anterior
     // (ex.: 32 dex sem synthetics) nao e reaproveitado.
-    static final int PREVIEW_ASSEMBLY_VERSION = 4;
+    // 5: chave por conteudo (SHA-256) e raizes Gradle
+    // inteiras; chave antiga tamanho+mtime/hashCode nao
+    // reaproveita preview montado pela logica anterior.
+    static final int PREVIEW_ASSEMBLY_VERSION = 5;
 
     public String previewBuildKey(Models.ProjectInfo target) {
         StringBuilder sb = new StringBuilder();
@@ -170,17 +174,19 @@ public final class PreviewKeys {
             File file = new File(gradleRoot, name);
             if (file.isFile()) {
                 sb.append("|gradle:").append(name)
-                        .append(':').append(file.length())
-                        .append(':')
-                        .append(file.lastModified());
+                        .append(':').append(
+                                BuildCache.fileIdentity(
+                                        file,
+                                        CONTENT_LIMIT));
             }
         }
         // CMakeLists.txt na raiz do projeto também alimenta
         // o build (os de jni//cpp//app já entram nas raízes).
         File rootCmake = new File(target.dir, "CMakeLists.txt");
         if (rootCmake.isFile()) {
-            sb.append("|cmake:").append(rootCmake.length())
-                    .append(':').append(rootCmake.lastModified());
+            sb.append("|cmake:").append(
+                    BuildCache.fileIdentity(rootCmake,
+                            CONTENT_LIMIT));
         }
         for (File root : sourceRoots(target)) {
             sb.append("|root:").append(root.getName());
@@ -188,12 +194,13 @@ public final class PreviewKeys {
         }
         File config = new File(target.dir, "config.json");
         if (config.isFile()) {
-            sb.append("|config:").append(config.length())
-                    .append(':').append(config.lastModified());
+            sb.append("|config:").append(
+                    BuildCache.fileIdentity(config,
+                            CONTENT_LIMIT));
         }
-        String key = Integer.toHexString(
-                sb.toString().hashCode())
-                + "-" + sb.length();
+        // SHA-256 da chave inteira: hashCode de 32 bits
+        // colidia e reaproveitava preview de outro estado.
+        String key = BuildCache.sha256(sb.toString());
         // Sem linha de chave no console: hit/miss ja se le
         // na linha curta de quem decide (cache reaproveitado
         // x mudancas detectadas, no SandboxLauncher).
@@ -209,8 +216,20 @@ public final class PreviewKeys {
      * nativa configuradas. Raiz contida em outra não entra
      * duas vezes.
      */
+    /** Conteudo ate 4 MB por arquivo; acima, stamp. */
+    private static final long CONTENT_LIMIT =
+            4L * 1024 * 1024;
+
     public List<File> sourceRoots(Models.ProjectInfo target) {
         List<File> roots = new ArrayList<File>();
+        if (target.config != null
+                && target.config.gradle) {
+            // Modulo irmao tambem alimenta o APK: so app/
+            // na chave deixava edicao em biblioteca local
+            // reaproveitar o preview velho. Saida de build
+            // e pulada na arvore (appendTreeKey).
+            addRoot(roots, target.buildRoot());
+        }
         addRoot(roots, target.appDir());
         addRoot(roots, new File(target.dir, "jni"));
         addRoot(roots, new File(target.dir, "cpp"));
@@ -265,18 +284,64 @@ public final class PreviewKeys {
             String base = root.getAbsolutePath();
             String relative = path.startsWith(base)
                     ? path.substring(base.length()) : file.getName();
+            // Conteudo, nao so tamanho+mtime: edicao de
+            // mesmo tamanho dentro da granularidade do
+            // mtime (ou com mtime preservado por copia/
+            // unzip) mudava o codigo sem mudar a chave e
+            // o preview entregava a versao defasada.
             sb.append('|').append(relative).append(':')
-                    .append(file.length()).append(':')
-                    .append(file.lastModified());
+                    .append(BuildCache.fileIdentity(file,
+                            CONTENT_LIMIT));
             return;
         }
         File[] children = file.listFiles();
         if (children == null) return;
         java.util.Arrays.sort(children);
         for (File child : children) {
-            if (I18n.t("s429").equals(child.getName())) continue;
+            if (child.isDirectory()
+                    && ((I18n.t("s429").equals(
+                                    child.getName())
+                            && isBuildOutputDir(root, child))
+                            || ".gradle".equals(
+                                    child.getName())
+                            || ".git".equals(child.getName())
+                            || ".opus".equals(
+                                    child.getName())
+                            || ".idea".equals(
+                                    child.getName())
+                            || "node_modules".equals(
+                                    child.getName()))) {
+                continue;
+            }
             appendTreeKey(sb, root, child);
         }
+    }
+
+    /**
+     * build/ de saida fica na raiz ou no modulo
+     * (app/build); pacote chamado build dentro de src/
+     * e fonte e entra na chave.
+     */
+    private boolean isBuildOutputDir(File root, File dir) {
+        File parent = dir.getParentFile();
+        if (parent != null
+                && (new File(parent, "build.gradle")
+                        .isFile()
+                        || new File(parent,
+                                "build.gradle.kts")
+                                .isFile())) {
+            return true;
+        }
+        String rootPath = root.getAbsolutePath();
+        String path = dir.getAbsolutePath();
+        if (!path.startsWith(rootPath)) return true;
+        String relative = path.substring(
+                rootPath.length());
+        int depth = 0;
+        for (String part : relative.split("/")) {
+            if (!part.isEmpty()) depth++;
+        }
+        return depth <= 2;
     }
 
     private long ideVersionCode() {

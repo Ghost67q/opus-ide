@@ -238,6 +238,16 @@ public class MainActivity extends Activity {
                 }
             }, 600);
         }
+        // Update pelo GitHub: checa fora do caminho da tela
+        // inicial e so mostra o dialog nela.
+        handler.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (isAlive()) {
+                    com.opus.ide.update.UpdateFlow
+                            .checkOnHome(MainActivity.this);
+                }
+            }
+        }, 3000);
     }
 
     public void refreshProjects() {
@@ -250,6 +260,12 @@ public class MainActivity extends Activity {
                                            String[] permissions,
                                            int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        // Dialog de recurso do guest (codigo proprio):
+        // consome aqui, PermissionFlow segue intacto.
+        if (GuestPermissionDialog.handleResult(this,
+                requestCode, permissions, grantResults)) {
+            return;
+        }
         if (requestCode == 100) {
             handler.postDelayed(new Runnable() {
                 @Override public void run() { permissionFlow.continueInitialPermissions(); }
@@ -274,6 +290,11 @@ public class MainActivity extends Activity {
 
     public boolean isAlive() {
         return !isFinishing() && !isDestroyed();
+    }
+
+    /** Tela inicial (lista de projetos) visivel agora. */
+    public boolean onProjectsScreen() {
+        return "projects".equals(currentScreen);
     }
 
     /** Roda em segundo plano capturando qualquer erro (inclusive Error). */
@@ -528,7 +549,7 @@ public class MainActivity extends Activity {
 
     private int validProjectTab(int tab) {
         if (tab < ProjectScreen.TAB_FILES
-                || tab > ProjectScreen.TAB_PLUGINS) {
+                || tab > ProjectScreen.TAB_CONSOLE) {
             return ProjectScreen.TAB_FILES;
         }
         // selectTab já trata MCP oculto e EXEC; aqui é só
@@ -704,16 +725,6 @@ public class MainActivity extends Activity {
         setScreen("buildSettings", buildSettingsScreen.root(), false);
     }
 
-    /** Menu do projeto sem plugins ativos: secao que ativa. */
-    public void showBuildSettingsPlugins(
-            Models.ProjectInfo project) {
-        if (project == null) return;
-        currentProject = project;
-        buildSettingsScreen.openPlugins(project);
-        setScreen("buildSettings", buildSettingsScreen.root(),
-                false);
-    }
-
     public void backToProjectBuild() {
         if (currentProject != null) {
             projectScreen.open(currentProject, ProjectScreen.TAB_BUILD);
@@ -725,16 +736,6 @@ public class MainActivity extends Activity {
 
     public void refreshProjectHeader() {
         if (projectScreen != null) projectScreen.refreshHeader();
-    }
-
-    /** Tela do projeto atual (host de plugins usa build/preview/logs reais). */
-    public ProjectScreen projectScreen() {
-        return projectScreen;
-    }
-
-    /** Tela do editor (host de plugins: editor.* real). */
-    public EditorScreen editorScreen() {
-        return editorScreen;
     }
 
     public void showEditor(Models.ProjectInfo project, File file) {
@@ -905,6 +906,13 @@ public class MainActivity extends Activity {
                     .apply(this);
         }
         resumed = true;
+        installActions.resumePendingInstall();
+        // Dentro da IDE quem decide é o dialog: cancela
+        // notificação de permissão e mostra os pendentes.
+        McpNotifications.setForeground(this, true);
+        if (McpManager.get(this).host != null) {
+            McpManager.get(this).host.onIdeForeground();
+        }
         // Voltou pra IDE: se o MCP/tunel morreu em segundo
         // plano, revive aqui sem reiniciar o app.
         McpManager.get(this).healthKick();
@@ -917,10 +925,6 @@ public class MainActivity extends Activity {
             buildNotifications.setForeground(true);
         }
         CloneJobs.setAppForeground(true);
-        if (projectScreen != null
-                && "project".equals(currentScreen)) {
-            projectScreen.reactivatePluginWebView();
-        }
         // Permissões/Shizuku podem ter mudado fora da IDE:
         // atualiza só os dados da tela visível, sem reconstruir.
         if ("settings".equals(currentScreen)) settingsScreen.refreshDynamic();
@@ -938,6 +942,9 @@ public class MainActivity extends Activity {
         com.opus.ide.screens.project.PreviewSoundMute
                 .release(this);
         resumed = false;
+        // Fora da IDE: confirmação pendente vira
+        // notificação com Aprovar/Recusar.
+        McpNotifications.setForeground(this, false);
         // Indo pra segundo plano: sessão salva com commit
         // síncrono. Se o processo morrer mesmo com o
         // serviço, a volta restaura daqui.
@@ -948,10 +955,6 @@ public class MainActivity extends Activity {
             buildNotifications.setForeground(false);
         }
         CloneJobs.setAppForeground(false);
-        // WebView de plugin nao roda em segundo plano.
-        if (projectScreen != null) {
-            projectScreen.deactivatePluginWebView();
-        }
         super.onPause();
     }
 
@@ -1006,14 +1009,6 @@ public class MainActivity extends Activity {
             // processo da IDE tambem encerra, pelo
             // DeathRecipient do cliente no :preview.)
             projectScreen.stopIsolatedPreview();
-            projectScreen.deactivatePluginWebView();
-            try {
-                com.opus.ide.plugins.PluginManager manager =
-                        com.opus.ide.plugins.PluginManager
-                                .get(this);
-                manager.stopAll();
-                manager.detach();
-            } catch (Throwable ignored) {}
         }
         if (projectsScreen != null) projectsScreen.dispose();
         InstallReceiver.setListener(null);
@@ -1063,35 +1058,6 @@ public class MainActivity extends Activity {
         }
     }
 
-    public interface PluginZipCallback {
-        void onZip(android.net.Uri uri);
-    }
-
-    PluginZipCallback pluginZipCallback;
-
-    /** Seletor de zip do sistema (instalar plugin). */
-    public void pickPluginZip(PluginZipCallback callback) {
-        pluginZipCallback = callback;
-        try {
-            android.content.Intent intent =
-                    new android.content.Intent(
-                            android.content.Intent
-                                    .ACTION_OPEN_DOCUMENT);
-            intent.addCategory(android.content.Intent
-                    .CATEGORY_OPENABLE);
-            intent.setType("application/zip");
-            intent.putExtra(android.content.Intent
-                    .EXTRA_MIME_TYPES, new String[]{
-                    "application/zip",
-                    "application/x-zip-compressed",
-                    "application/octet-stream"});
-            startActivityForResult(intent, 4713);
-        } catch (Throwable t) {
-            pluginZipCallback = null;
-            notice(I18n.t("s_plugin_install_error"));
-        }
-    }
-
     @Override
     protected void onActivityResult(int requestCode, int resultCode,
                                     android.content.Intent data) {
@@ -1099,14 +1065,6 @@ public class MainActivity extends Activity {
         if (requestCode == 4712 && resultCode == RESULT_OK
                 && data != null && data.getData() != null) {
             languageActions.importLanguage(data.getData());
-        }
-        if (requestCode == 4713 && pluginZipCallback != null) {
-            PluginZipCallback callback = pluginZipCallback;
-            pluginZipCallback = null;
-            if (resultCode == RESULT_OK && data != null
-                    && data.getData() != null) {
-                callback.onZip(data.getData());
-            }
         }
         if (requestCode == 4711 && imageCallback != null) {
             ImageCallback callback = imageCallback;

@@ -15,7 +15,6 @@ import android.content.ServiceConnection;
 import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
-import android.content.pm.PackageManager;
 import android.content.pm.ProviderInfo;
 import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
@@ -151,10 +150,27 @@ final class SandboxActivityStack {
             notifyDecor();
             return;
         }
-        destroyEntry(entry, false);
-        if (r.stack.isEmpty()) {
-            finishSession("finish/back do guest na tela "
+        // Raiz: o fim e intencional (back/finish do
+        // usuario). Marca ANTES do destroy: guest nativo
+        // pode derrubar o processo no onDestroy e a IDE
+        // nao pode ler isso como crash. Excecao Java no
+        // destroy tambem nao deixa a sessao pendurada:
+        // finishSession roda no finally.
+        boolean root = r.stack.size() == 1;
+        if (root) {
+            r.markManualEnd("finish/back do guest na tela "
                     + "principal (" + origin + ")");
+        }
+        try {
+            destroyEntry(entry, false);
+        } finally {
+            if (root && r.stack.isEmpty()
+                    && r.sessionActive) {
+                finishSession("finish/back do guest na tela "
+                        + "principal (" + origin + ")");
+            }
+        }
+        if (r.stack.isEmpty()) {
             return;
         }
         SandboxEntry top = r.topEntry();
@@ -253,6 +269,10 @@ final class SandboxActivityStack {
      * silencioso e bug por si so.
      */
     void finishSession(String reason) {
+        // Fim pelo proprio guest (finish/back/
+        // finishAffinity): intencional, marcado antes do
+        // teardown pelo mesmo motivo do finishEntry.
+        r.markManualEnd(reason);
         r.lastEndReason = reason;
         if (!r.endReasonLogged) {
             r.endReasonLogged = true;
@@ -414,17 +434,28 @@ final class SandboxActivityStack {
         }
     }
 
-    /** Resultado de permissao simulado (toggle do usuario). */
+    /**
+     * Pedido de permissao do guest (chamada direta):
+     * recurso ativado sem consentimento aguarda o dialog
+     * da IDE; o resto responde imediato pelo estado.
+     */
     public void dispatchPermissionResult(
             Activity activity, int requestCode,
             String[] permissions) {
         if (activity == null || permissions == null) return;
-        int[] grants = new int[permissions.length];
-        for (int i = 0; i < permissions.length; i++) {
-            grants[i] = r.sandbox == null
-                    ? PackageManager.PERMISSION_DENIED
-                    : r.sandbox.checkSelfPermission(permissions[i]);
-        }
+        r.permissionOps.request(activity, null, requestCode,
+                permissions, false);
+    }
+
+    /** Entrega imediata do resultado ja decidido, sem
+     *  dialog (fallback da entrega e resposta do
+     *  SandboxPermissionRequests). */
+    void dispatchPermissionResultNow(
+            Activity activity, int requestCode,
+            String[] permissions) {
+        if (activity == null || permissions == null) return;
+        int[] grants =
+                r.permissionOps.computeGrants(permissions);
         final int[] result = grants;
         final String[] perms = permissions;
         final Activity target = activity;
@@ -454,13 +485,33 @@ final class SandboxActivityStack {
      * RequestPermission do AndroidX montam um intent
      * ACTION_REQUEST_PERMISSIONS e esperam o resultado via
      * startActivityForResult (nao e mais chamada direta ao
-     * ActivityManager). Aqui o resultado nasce dos toggles
-     * do usuario, sem dialogo do sistema e sem pedir
-     * permissao pra IDE. Retorna null se nao e pedido de
-     * permissao; a entrega e do handlePermissionRequest.
+     * ActivityManager). O resultado nasce do estado do
+     * ambiente (toggle/recurso), sem dialogo do sistema
+     * pro guest. Retorna null se nao e pedido de
+     * permissao. Recurso aguardando consentimento nao
+     * passa por aqui: quem decide e o dialog da IDE via
+     * handlePermissionRequest/SandboxPermissionRequests.
      */
     Intent permissionRequestResult(
             Activity caller, Intent intent) {
+        String[] permissions =
+                permissionRequestNames(intent);
+        if (permissions == null) return null;
+        Intent data = new Intent();
+        data.putExtra("android.content.pm.extra"
+                + ".REQUEST_PERMISSIONS_NAMES", permissions);
+        data.putExtra("android.content.pm.extra"
+                + ".REQUEST_PERMISSIONS_RESULTS",
+                r.permissionOps.computeGrants(permissions));
+        r.detail("requestPermissions do guest respondido "
+                + "pelo estado do preview: "
+                + java.util.Arrays.toString(permissions));
+        return data;
+    }
+
+    /** Permissoes de um intent ACTION_REQUEST_PERMISSIONS,
+     *  ou null se o intent nao e pedido de permissao. */
+    static String[] permissionRequestNames(Intent intent) {
         if (intent == null
                 || !"android.content.pm.action.REQUEST_PERMISSIONS"
                         .equals(intent.getAction())) {
@@ -469,34 +520,18 @@ final class SandboxActivityStack {
         String[] permissions = intent.getStringArrayExtra(
                 "android.content.pm.extra"
                         + ".REQUEST_PERMISSIONS_NAMES");
-        if (permissions == null) permissions = new String[0];
-        int[] grants = new int[permissions.length];
-        for (int i = 0; i < permissions.length; i++) {
-            grants[i] = r.sandbox == null
-                    ? PackageManager.PERMISSION_DENIED
-                    : r.sandbox.checkSelfPermission(
-                            permissions[i]);
-        }
-        Intent data = new Intent();
-        data.putExtra("android.content.pm.extra"
-                + ".REQUEST_PERMISSIONS_NAMES", permissions);
-        data.putExtra("android.content.pm.extra"
-                + ".REQUEST_PERMISSIONS_RESULTS", grants);
-        r.detail("requestPermissions do guest respondido "
-                + "pelo toggle do preview: "
-                + java.util.Arrays.toString(permissions));
-        return data;
+        return permissions == null
+                ? new String[0] : permissions;
     }
 
     public boolean handlePermissionRequest(
             Activity caller, String resultWho, Intent intent,
             int requestCode) {
-        Intent data = permissionRequestResult(caller, intent);
-        if (data == null) return false;
-        if (caller != null && requestCode >= 0) {
-            deliverActivityResult(caller, resultWho,
-                    requestCode, Activity.RESULT_OK, data);
-        }
+        String[] permissions =
+                permissionRequestNames(intent);
+        if (permissions == null) return false;
+        r.permissionOps.request(caller, resultWho,
+                requestCode, permissions, true);
         return true;
     }
 
@@ -557,7 +592,7 @@ final class SandboxActivityStack {
                                                 + ".pm.extra"
                                                 + ".REQUEST_PERMISSIONS_NAMES");
                                 if (permissions != null) {
-                                    dispatchPermissionResult(
+                                    dispatchPermissionResultNow(
                                             caller, requestCode,
                                             permissions);
                                 }

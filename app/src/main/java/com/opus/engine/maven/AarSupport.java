@@ -53,6 +53,8 @@ public final class AarSupport {
         if (res.isDirectory()) lib.aarRes = res;
         File jni = new File(aarDir, "jni");
         if (jni.isDirectory()) lib.aarJni = jni;
+        File assets = new File(aarDir, "assets");
+        if (assets.isDirectory()) lib.aarAssets = assets;
         File libs = new File(aarDir, "libs");
         if (libs.isDirectory()) {
             for (File nested : Files.listRecursive(libs, ".jar")) {

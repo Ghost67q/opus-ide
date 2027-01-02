@@ -45,6 +45,9 @@ public final class PreviewProtocol {
     public static final int MSG_INSPECT = 6;
     public static final int MSG_FIND = 7;
     public static final int MSG_ACTION = 8;
+    /** IDE -> :preview: trava de internet ao vivo
+     *  (KEY_NETWORK), sem reiniciar a sessao. */
+    public static final int MSG_SET_NETWORK = 9;
 
     // :preview -> IDE
     public static final int MSG_LOG = 101;
@@ -66,6 +69,11 @@ public final class PreviewProtocol {
      *  trava ja valeu ao vivo la; a IDE persiste a
      *  preferencia do projeto. */
     public static final int MSG_NETWORK_CHANGED = 112;
+    /** Consentimento de recurso dado no dialog do
+     *  :preview (KEY_PROJECT_KEY + KEY_RESOURCES com o
+     *  estado): a IDE persiste so os granted, sem
+     *  sobrescrever toggle mexido depois do launch. */
+    public static final int MSG_RESOURCE_GRANTED = 113;
 
     // Chaves do Bundle de config (LAUNCH) e dos eventos.
     public static final String KEY_TOKEN = "token";
@@ -89,6 +97,11 @@ public final class PreviewProtocol {
     public static final String KEY_CLIPBOARD = "envClipboard";
     public static final String KEY_NOTIFICATIONS =
             "envNotifications";
+    /** Estado dos recursos (SandboxPermissions
+     *  .resourceStateSnapshot): vai no launch e volta
+     *  no MSG_RESOURCE_GRANTED. */
+    public static final String KEY_RESOURCES =
+            "resourceState";
     public static final String KEY_THEME_MODE = "themeMode";
     public static final String KEY_ACCENT = "accent";
     public static final String KEY_ACCENT_TONE_PRIMARY = "accentTonePrimary";
@@ -281,6 +294,12 @@ public final class PreviewProtocol {
                 permissions.volumeAllowed());
         bundle.putBoolean(KEY_ORIENTATION,
                 permissions.orientationAllowed());
+        bundle.putBoolean(KEY_CLIPBOARD,
+                permissions.clipboardAllowed());
+        bundle.putBoolean(KEY_NOTIFICATIONS,
+                permissions.notificationsAllowed());
+        bundle.putString(KEY_RESOURCES,
+                permissions.resourceStateSnapshot());
     }
 
     /** Snapshot de permissoes/toggles do Bundle de
@@ -292,16 +311,33 @@ public final class PreviewProtocol {
             return new SandboxPermissions(
                     new ArrayList<String>(), false);
         }
-        return new SandboxPermissions(
-                config.getStringArrayList(KEY_GRANTED),
-                config.getBoolean(KEY_NETWORK),
-                config.getInt(KEY_CACHE_LIMIT_MB),
-                config.getInt(KEY_RAM_LIMIT_MB),
-                config.getBoolean(KEY_SENSORS, true),
-                config.getBoolean(KEY_VIBRATION, true),
-                config.getBoolean(KEY_SOUND, true),
-                config.getBoolean(KEY_VOLUME, true),
-                config.getBoolean(KEY_ORIENTATION, true));
+        SandboxPermissions permissions =
+                new SandboxPermissions(
+                        config.getStringArrayList(
+                                KEY_GRANTED),
+                        config.getBoolean(KEY_NETWORK),
+                        config.getInt(KEY_CACHE_LIMIT_MB),
+                        config.getInt(KEY_RAM_LIMIT_MB),
+                        config.getBoolean(KEY_SENSORS, true),
+                        config.getBoolean(KEY_VIBRATION,
+                                true),
+                        config.getBoolean(KEY_SOUND, true),
+                        config.getBoolean(KEY_VOLUME, true),
+                        config.getBoolean(KEY_ORIENTATION,
+                                true),
+                        config.getBoolean(KEY_CLIPBOARD,
+                                false),
+                        config.getBoolean(KEY_NOTIFICATIONS,
+                                false));
+        // Estado de recursos do launch manda mais que a
+        // migracao do construtor (env notifications/
+        // toggle antigo).
+        String resources = config.getString(KEY_RESOURCES);
+        if (resources != null) {
+            permissions.applyResourceStateSnapshot(
+                    resources);
+        }
+        return permissions;
     }
 
     public static Message message(int what, Bundle data) {

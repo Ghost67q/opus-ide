@@ -99,6 +99,30 @@ public final class SettingsAboutSection {
                     }
                 }), UiLayout.matchWrap());
         card.addView(UiLayout.divider(host.activity));
+        final String repoUrl = "https://github.com/Ghost67q/opus-ide";
+        View repoRow = UiRows.valueRow(host.activity,
+                "simple-icons:github", "Ghost67q/opus-ide",
+                I18n.t("s_update_repo_desc"), "",
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        try {
+                            host.activity.startActivity(new Intent(
+                                    Intent.ACTION_VIEW,
+                                    Uri.parse(repoUrl)));
+                        } catch (Throwable noBrowser) {
+                            UiRows.copy(host.activity, "GitHub", repoUrl);
+                        }
+                    }
+                });
+        repoRow.setOnLongClickListener(
+                new View.OnLongClickListener() {
+                    @Override public boolean onLongClick(View v) {
+                        UiRows.copy(host.activity, "GitHub", repoUrl);
+                        return true;
+                    }
+                });
+        card.addView(repoRow, UiLayout.matchWrap());
+        card.addView(UiLayout.divider(host.activity));
         final String githubUrl = "https://github.com/Ghost67q";
         View githubRow = UiRows.valueRow(host.activity,
                 "simple-icons:github", "Ghost67q",

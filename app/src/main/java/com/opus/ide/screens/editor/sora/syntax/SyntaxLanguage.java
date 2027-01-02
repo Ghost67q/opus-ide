@@ -21,11 +21,6 @@ public final class SyntaxLanguage extends EmptyLanguage {
         this.manager = new SyntaxAnalyzeManager(kind);
     }
 
-    /** Linguagem de plugin: tokenizador generico de regex. */
-    public SyntaxLanguage(LineTokenizer tokenizer) {
-        this.manager = new SyntaxAnalyzeManager(tokenizer);
-    }
-
     @Override
     public AnalyzeManager getAnalyzeManager() {
         return manager;

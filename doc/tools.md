@@ -33,7 +33,6 @@ Clang; no CMake binary is embedded.
 | PRoot | 5.5.0 | Linux console (own patches in `native/proot/`) |
 | talloc | 2.4.2 | PRoot dependency |
 | Debian | 13 (trixie) | Linux console rootfs, on demand |
-| QuickJS | 2025.04.26 | JavaScript plugin engine, via Debian |
 | JSch | 0.1.55 | SSH client for the srv.us tunnel |
 | cloudfare-java-url | 1.2.0 | Cloudflare quick tunnel client, pure Java |
 

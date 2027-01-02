@@ -44,6 +44,7 @@ public final class ApkPackager {
         File file;          // fonte em arquivo
         File zipSource;     // fonte dentro de um zip/jar
         String zipEntry;
+        byte[] data;        // fonte em memoria (services)
         boolean stored;
         int alignment;
         long crc;
@@ -52,6 +53,9 @@ public final class ApkPackager {
         long localOffset;
 
         InputStream open() throws IOException {
+            if (data != null) {
+                return new java.io.ByteArrayInputStream(data);
+            }
             if (file != null) return new FileInputStream(file);
             ZipFile zip = new ZipFile(zipSource);
             ZipEntry ze = zip.getEntry(zipEntry);
@@ -162,6 +166,9 @@ public final class ApkPackager {
                 entries.add(entry);
             }
         }
+        java.util.Map<String, java.util.LinkedHashSet<String>>
+                services = new java.util.LinkedHashMap<String,
+                        java.util.LinkedHashSet<String>>();
         if (resourceJars != null) {
             for (File jar : resourceJars) {
                 if (jar == null || !jar.isFile()) continue;
@@ -174,7 +181,40 @@ public final class ApkPackager {
                         String name = ze.getName();
                         if (ze.isDirectory()) continue;
                         if (!isJavaResource(name)) continue;
-                        if (ze.getSize() > 2 * 1024 * 1024) continue;
+                        if (name.startsWith("META-INF/services/")
+                                && !seen.contains(name)) {
+                            // ServiceLoader: providers de todos
+                            // os jars, fundidos e sem duplicar.
+                            java.util.LinkedHashSet<String> lines =
+                                    services.get(name);
+                            if (lines == null) {
+                                lines = new java.util
+                                        .LinkedHashSet<String>();
+                                services.put(name, lines);
+                            }
+                            java.io.BufferedReader reader =
+                                    new java.io.BufferedReader(
+                                            new java.io
+                                                    .InputStreamReader(
+                                                    zipJar
+                                                    .getInputStream(ze),
+                                                    "UTF-8"));
+                            String line;
+                            while ((line = reader.readLine())
+                                    != null) {
+                                String clean = line.trim();
+                                int comment = clean.indexOf('#');
+                                if (comment >= 0) {
+                                    clean = clean.substring(0,
+                                            comment).trim();
+                                }
+                                if (!clean.isEmpty()) {
+                                    lines.add(clean);
+                                }
+                            }
+                            reader.close();
+                            continue;
+                        }
                         if (seen.contains(name) || isDexEntry(name)
                                 || name.startsWith("lib/")
                                 || name.equals("AndroidManifest.xml")
@@ -200,16 +240,65 @@ public final class ApkPackager {
             }
         }
 
-        writeZip(entries, output);
+        for (java.util.Map.Entry<String,
+                java.util.LinkedHashSet<String>> service
+                : services.entrySet()) {
+            if (service.getValue().isEmpty()) continue;
+            Entry entry = new Entry();
+            entry.name = service.getKey();
+            StringBuilder text = new StringBuilder();
+            for (String provider : service.getValue()) {
+                text.append(provider).append('\n');
+            }
+            entry.data = text.toString().getBytes(Files.UTF8);
+            entry.stored = false;
+            entry.alignment = 1;
+            entries.add(entry);
+        }
+
+        // Publicacao atomica: escreve em temporario e so
+        // troca no fim. Pack interrompido nao deixa
+        // preview.apk/app.apk parcial no lugar do bom,
+        // pronto pra ser lancado/reaproveitado.
+        File parent = output.getParentFile();
+        if (parent != null && !parent.exists()) {
+            parent.mkdirs();
+        }
+        File tmp = new File(parent, output.getName()
+                + ".tmp-" + System.nanoTime());
+        try {
+            writeZip(entries, tmp);
+            if (output.exists() && !output.delete()) {
+                throw new IOException(
+                        "nao substituiu " + output.getName());
+            }
+            if (!tmp.renameTo(output)) {
+                throw new IOException(
+                        "nao publicou " + output.getName());
+            }
+        } finally {
+            if (tmp.exists()) tmp.delete();
+        }
     }
 
     private static void addNative(List<Entry> entries, File jniLibsDir,
                                   boolean align) {
         if (jniLibsDir == null || !jniLibsDir.isDirectory()) return;
+        java.util.Set<String> seen =
+                new java.util.HashSet<String>();
+        for (Entry existing : entries) seen.add(existing.name);
         for (File so : nativeLibs(jniLibsDir)) {
-            String relative = ProjectManager.relativePath(jniLibsDir, so);
+            String relative = ProjectManager.relativePath(jniLibsDir, so)
+                    .replace('\\', '/');
+            // So lib/<abi>/<arquivo>.so carrega no Android;
+            // caminho fora disso e ignorado pelo sistema.
+            String[] parts = relative.split("/");
+            if (parts.length != 2) continue;
             Entry entry = new Entry();
             entry.name = "lib/" + relative;
+            // Projeto vence AAR: duplicada nao entra duas
+            // vezes no zip.
+            if (!seen.add(entry.name)) continue;
             entry.file = so;
             entry.stored = true;
             entry.alignment = align ? 4096 : 1;
@@ -220,10 +309,17 @@ public final class ApkPackager {
     /** Recurso Java que precisa ir no APK no caminho original. */
     public static boolean isJavaResource(String name) {
         if (name == null || name.endsWith(".class")) return false;
-        if (name.startsWith("META-INF/services/")) return true;
-        return name.endsWith(".properties") || name.endsWith(".rsc")
-                || name.endsWith(".props")
-                || name.endsWith(".kotlin_builtins");
+        if (name.equals("META-INF/MANIFEST.MF")
+                || name.endsWith(".SF") || name.endsWith(".RSA")
+                || name.endsWith(".DSA")
+                || name.endsWith("module-info.class")) {
+            return false;
+        }
+        // Recurso de jar vai no caminho original: properties,
+        // json, txt, xml, kotlin_module, modelo, fonte.
+        // Filtrar por extensao quebrava getResource em
+        // runtime com build verde.
+        return true;
     }
 
     private static boolean isDexEntry(String name) {

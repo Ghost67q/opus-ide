@@ -51,14 +51,13 @@ public abstract class ProjectScreenBase {
     public static final int TAB_LIBS = 5;
     public static final int TAB_VERSIONS = 6;
     public static final int TAB_CONSOLE = 7;
-    public static final int TAB_PLUGINS = 8;
 
     public final MainActivity activity;
     public final View rootView;
     public Models.ProjectInfo project;
     public int tab = TAB_FILES;
     /** Ultima aba principal (Arquivos/Build/MCP): voltar
-     *  de Logger/Console/Plugins retorna pra ela. */
+     *  de Logger/Console retorna pra ela. */
     public int lastPrimaryTab = TAB_FILES;
     public String fileQuery = "";
 
@@ -73,7 +72,6 @@ public abstract class ProjectScreenBase {
     public LinearLayout libsBox;
     public LinearLayout versionsBox;
     public LinearLayout consoleBox;
-    public LinearLayout pluginsBox;
     public View filesScroll;
     public View buildScroll;
     public View loggerScroll;
@@ -82,7 +80,6 @@ public abstract class ProjectScreenBase {
     public View libsScroll;
     public View versionsScroll;
     public View consoleScroll;
-    public View pluginsScroll;
     public boolean mcpBuilt;
     public long filesLoadedAt;
     java.util.Map<String, Integer> childCounts;
@@ -91,8 +88,6 @@ public abstract class ProjectScreenBase {
     public boolean loggerBuilt;
     public boolean execBuilt;
     public boolean consoleBuilt;
-    public boolean pluginsBuilt;
-    public boolean pluginsTabVisible;
     /** Runner embutido atual: na troca de sessao a nova
      *  versao prepara num runner novo e este campo so
      *  aponta pra ele no launch (antiga viva ate la). */
@@ -155,6 +150,19 @@ public abstract class ProjectScreenBase {
             });
         }
     };
+    // Sessao unica de build: aba Build espelha manual,
+    // MCP e preview ao vivo, sem sair-e-entrar.
+    private final com.opus.engine.build.BuildSession.Listener
+            buildSessionListener =
+            new com.opus.engine.build.BuildSession.Listener() {
+                @Override public void onBuildSession(
+                        com.opus.engine.build.BuildSession
+                                .Session session,
+                        String event) {
+                    onBuildSessionEvent(session, event);
+                }
+            };
+
     private final Runnable mcpPoll = new Runnable() {
         @Override public void run() {
             if (!mcpPolling || tab != TAB_MCP
@@ -177,11 +185,17 @@ public abstract class ProjectScreenBase {
                     @Override public void onViewAttachedToWindow(View v) {
                         com.opus.engine.mcp.McpManager.get(activity)
                                 .addListener(mcpChangeListener);
+                        com.opus.engine.build.BuildSession
+                                .addListener(
+                                        buildSessionListener);
                         refreshMcpTabVisibility();
                     }
                     @Override public void onViewDetachedFromWindow(View v) {
                         com.opus.engine.mcp.McpManager.get(activity)
                                 .removeListener(mcpChangeListener);
+                        com.opus.engine.build.BuildSession
+                                .removeListener(
+                                        buildSessionListener);
                         mcpPolling = false;
                         rootView.removeCallbacks(mcpPoll);
                     }
@@ -246,9 +260,6 @@ public abstract class ProjectScreenBase {
             mcpBox.removeAllViews();
             execBox.removeAllViews();
             execBuilt = false;
-            pluginsBox.removeAllViews();
-            pluginsBuilt = false;
-            resetPlugins();
             // Console fica: sessao humana e saida persistem
             // entre projetos (cabecalho mostra a pasta dela).
             // Limpa antes de parar: stop loga o motivo do
@@ -263,18 +274,6 @@ public abstract class ProjectScreenBase {
         } else {
             project = newProject;
         }
-        // Plugins do projeto: anexa o gerenciador e sobe
-        // os ativados (sem Linux/sem ativacao, ele nao
-        // faz nada). Falha de plugin nunca trava abrir o
-        // projeto.
-        try {
-            com.opus.ide.plugins.PluginManager manager =
-                    com.opus.ide.plugins.PluginManager
-                            .get(activity);
-            manager.attach(activity, project);
-            manager.startEnabled();
-        } catch (Throwable ignored) {}
-        refreshPluginsTabVisibility();
         updateHeader();
         selectTab(initialTab);
         // Recuperacao da caixa-preta na tela do projeto
@@ -318,7 +317,7 @@ public abstract class ProjectScreenBase {
         root.addView(UiLayout.spacer(activity, 10));
         headerTitle = UiText.title(activity, I18n.t("s5"));
         // Nome do projeto + tres pontinhos a direita:
-        // Logger, Console e Plugins moram no menu, nao
+        // Logger e Console moram no menu, nao
         // nas abas (tela do projeto limpa).
         LinearLayout titleRow = UiLayout.row(activity);
         titleRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -356,7 +355,6 @@ public abstract class ProjectScreenBase {
         libsBox = UiLayout.column(activity);
         versionsBox = UiLayout.column(activity);
         consoleBox = UiLayout.column(activity);
-        pluginsBox = UiLayout.column(activity);
         // Arquivos NÃO vão dentro de ScrollView: a lista é um
         // ListView com reciclagem de linhas. Antes cada arquivo
         // virava uma View permanente dentro de um scroll, o que
@@ -372,9 +370,6 @@ public abstract class ProjectScreenBase {
         // altura livre e a entrada fica fixa embaixo (a
         // tela de instalacao rola por dentro da aba).
         consoleScroll = consoleBox;
-        // Plugins sem scroll externo: chips + estado em
-        // cima, WebView unico ocupa a altura livre.
-        pluginsScroll = pluginsBox;
         LinearLayout.LayoutParams tabParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
         root.addView(filesScroll, tabParams);
@@ -392,8 +387,6 @@ public abstract class ProjectScreenBase {
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
         root.addView(consoleScroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-        root.addView(pluginsScroll, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
         UiStyle.tagSolidBackground(root, Theme.ROLE_BG);
         return root;
     }
@@ -409,8 +402,8 @@ public abstract class ProjectScreenBase {
         values.add(String.valueOf(TAB_FILES));
         labels.add(I18n.t("s3"));
         values.add(String.valueOf(TAB_BUILD));
-        // Configuracoes de build, Logger, Console e
-        // Plugins: menu de tres
+        // Configuracoes de build, Logger e Console:
+        // menu de tres
         // pontinhos ao lado do nome do projeto.
         if (mcpTabVisible) {
             labels.add("MCP");
@@ -453,29 +446,11 @@ public abstract class ProjectScreenBase {
                             @Override public void run() {
                                 selectTab(TAB_CONSOLE);
                             }
-                        }),
-                new AnchoredMenu.Item(
-                        I18n.t("s_plugin_tab"), false,
-                        new Runnable() {
-                            @Override public void run() {
-                                refreshPluginsTabVisibility();
-                                if (pluginsTabVisible) {
-                                    selectTab(TAB_PLUGINS);
-                                } else if (project != null) {
-                                    // Sem Linux/ativacao: a
-                                    // secao Plugins das
-                                    // configuracoes explica e
-                                    // ativa, sem tela morta.
-                                    activity.showBuildSettingsPlugins(
-                                            project);
-                                }
-                            }
                         }));
     }
 
     public boolean isSecondaryTab() {
-        return tab == TAB_LOGGER || tab == TAB_CONSOLE
-                || tab == TAB_PLUGINS;
+        return tab == TAB_LOGGER || tab == TAB_CONSOLE;
     }
 
     /** Voltar de tela secundaria pra aba principal anterior. */
@@ -501,38 +476,6 @@ public abstract class ProjectScreenBase {
         UiStyle.applyTheme(tabChips);
     }
 
-    /** Plugins so com plugins ativados no projeto. */
-    public void refreshPluginsTabVisibility() {
-        boolean show = false;
-        try {
-            // Sem Linux nao ha plugin rodando: a aba
-            // nem aparece (instalar e na preparacao).
-            show = project != null
-                    && com.opus.engine.linux.LinuxConsole
-                            .get(activity).status().installed
-                    && com.opus.ide.plugins.PluginManager
-                            .get(activity)
-                            .pluginsEnabledForProject();
-        } catch (Throwable ignored) {}
-        if (show == pluginsTabVisible) return;
-        pluginsTabVisible = show;
-        if (!show && tab == TAB_PLUGINS) {
-            selectTab(lastPrimaryTab);
-        }
-    }
-
-    /** IDE em segundo plano/fechando: WebView inativo. */
-    public void deactivatePluginWebView() {
-        onPluginsHidden();
-    }
-
-    /** Volta pra IDE com a aba Plugins aberta: reativa. */
-    public void reactivatePluginWebView() {
-        if (tab == TAB_PLUGINS && pluginsTabVisible) {
-            onPluginsShown();
-        }
-    }
-
     /** MCP só com servidor rodando e cliente conectado. */
     public void refreshMcpTabVisibility() {
         com.opus.engine.mcp.McpManager manager =
@@ -551,16 +494,7 @@ public abstract class ProjectScreenBase {
     /** Alterna a aba só mudando visibilidade; conteúdo fica vivo. */
     public void selectTab(int newTab) {
         refreshMcpTabVisibility();
-        refreshPluginsTabVisibility();
         if (newTab == TAB_MCP && !mcpTabVisible) newTab = TAB_FILES;
-        if (newTab == TAB_PLUGINS && !pluginsTabVisible) {
-            newTab = lastPrimaryTab;
-        }
-        // Sair da aba Plugins desativa o WebView por
-        // completo (memoria/CPU zero fora dela).
-        if (tab == TAB_PLUGINS && newTab != TAB_PLUGINS) {
-            onPluginsHidden();
-        }
         if (newTab == TAB_EXEC) {
             Prefs.setRunTarget(activity, "local");
             newTab = TAB_BUILD;
@@ -584,7 +518,6 @@ public abstract class ProjectScreenBase {
         libsScroll.setVisibility(tab == TAB_LIBS ? View.VISIBLE : View.GONE);
         versionsScroll.setVisibility(tab == TAB_VERSIONS ? View.VISIBLE : View.GONE);
         consoleScroll.setVisibility(tab == TAB_CONSOLE ? View.VISIBLE : View.GONE);
-        pluginsScroll.setVisibility(tab == TAB_PLUGINS ? View.VISIBLE : View.GONE);
         if (project == null) return;
         if (tab == TAB_FILES) {
             if (!filesBuilt) {
@@ -616,12 +549,6 @@ public abstract class ProjectScreenBase {
                 consoleBuilt = true;
             }
             onConsoleShown();
-        } else if (tab == TAB_PLUGINS) {
-            if (!pluginsBuilt) {
-                renderPlugins();
-                pluginsBuilt = true;
-            }
-            onPluginsShown();
         } else if (tab == TAB_MCP) {
             renderMcpActivity();
             mcpBuilt = true;
@@ -650,10 +577,6 @@ public abstract class ProjectScreenBase {
     abstract void renderMcpActivity();
     abstract void renderConsole();
     abstract void onConsoleShown();
-    abstract void renderPlugins();
-    abstract void onPluginsShown();
-    abstract void onPluginsHidden();
-    abstract void resetPlugins();
     abstract void renderExecution();
     abstract void checkPreviewRecovery();
     abstract void stopIsolatedPreview();
@@ -661,4 +584,7 @@ public abstract class ProjectScreenBase {
     abstract void renderInstallBox(File apk);
     abstract File existingApk();
     abstract void execLog(String line);
+    abstract void onBuildSessionEvent(
+            com.opus.engine.build.BuildSession.Session session,
+            String event);
 }

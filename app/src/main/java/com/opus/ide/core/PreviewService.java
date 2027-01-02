@@ -87,6 +87,9 @@ public class PreviewService extends Service {
             case PreviewProtocol.MSG_ACTION:
                 inspect(data, PreviewProtocol.MSG_ACTION_RESULT);
                 break;
+            case PreviewProtocol.MSG_SET_NETWORK:
+                setNetwork(data);
+                break;
             default:
                 PreviewSession.sendStatus();
                 break;
@@ -226,7 +229,8 @@ public class PreviewService extends Service {
                 && (PreviewSession.running
                         || PreviewSession.launching)) {
             try {
-                PreviewSession.runner.stopWithReason(reason);
+                PreviewSession.runner
+                        .stopManualWithReason(reason);
             } catch (Throwable ignored) {}
             PreviewSession.running = false;
             PreviewSession.launching = false;
@@ -255,6 +259,14 @@ public class PreviewService extends Service {
         } else {
             PreviewSession.sendStatus();
         }
+    }
+
+    /** Internet ao vivo pedida pela IDE (MCP/painel). */
+    private void setNetwork(Bundle data) {
+        SandboxRunner runner = PreviewSession.runner;
+        if (runner == null || data == null) return;
+        runner.setNetworkAllowedLive(data.getBoolean(
+                PreviewProtocol.KEY_NETWORK, true));
     }
 
     /**

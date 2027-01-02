@@ -58,6 +58,8 @@ public final class SandboxRunner implements SandboxHost,
     final SandboxAttach attachOps = new SandboxAttach(this);
     final SandboxExternalIntents externalOps = new SandboxExternalIntents(this);
     final SandboxActivityStack stackOps = new SandboxActivityStack(this);
+    final SandboxPermissionRequests permissionOps =
+            new SandboxPermissionRequests(this);
     final SandboxGuestServices guestServicesOps = new SandboxGuestServices(this);
     final SandboxServiceProxies proxyOps = new SandboxServiceProxies(this);
     final SandboxCrashShield crashOps = new SandboxCrashShield(this);
@@ -132,6 +134,12 @@ public final class SandboxRunner implements SandboxHost,
      *  vai pra linha FIM da caixa-preta e pro card da aba
      *  Build, nao so pro console. */
     String lastEndReason;
+    /** Encerramento intencional ja marcado na caixa-preta
+     *  (back/finish na raiz, parada pedida, troca): se o
+     *  processo morrer durante o destroy do guest, a IDE
+     *  le o marcador e trata como fechamento manual, nao
+     *  como crash. 1x por sessao. */
+    boolean manualEndMarked;
     /** Ultimo erro do guest (inspecao MCP le daqui). */
     volatile String lastGuestError = "";
     volatile long lastGuestErrorAtMs;
@@ -195,6 +203,32 @@ public final class SandboxRunner implements SandboxHost,
     public void setExternalIntentListener(
             ExternalIntentListener listener) {
         externalIntentListener = listener;
+    }
+
+    /**
+     * Dialogo da IDE para pedido de permissao de recurso
+     * do guest (ativado, ainda sem consentimento): quem
+     * mostra e a tela (ui-lib, tema da IDE), como o
+     * intent externo. resourceIds = recursos aguardando
+     * consentimento; permissions = pedido inteiro do
+     * guest. onAllow/onDeny decidem uma vez so; fechar o
+     * dialogo sem permitir e negar. Retorna Runnable que
+     * fecha o dialogo sem decidir (sessao parou/trocou),
+     * ou null se nao mostrou — ai o padrao seguro nega.
+     * Sem listener: negado, logado.
+     */
+    public interface PermissionRequestListener {
+        Runnable onPermissionRequest(String[] resourceIds,
+                                     String[] permissions,
+                                     Runnable onAllow,
+                                     Runnable onDeny);
+    }
+
+    PermissionRequestListener permissionRequestListener;
+
+    public void setPermissionRequestListener(
+            PermissionRequestListener listener) {
+        permissionRequestListener = listener;
     }
 
     final java.util.ArrayDeque<SandboxExternalRequest>
@@ -361,6 +395,8 @@ public final class SandboxRunner implements SandboxHost,
         generation.incrementAndGet();
         dismissExternalIntents(
                 "lançamento cancelado/troca de sessão");
+        permissionOps.dismissAll(
+                "lançamento cancelado/troca de sessão");
     }
 
     /** Quando a sessão atual subiu e quanto levou para abrir
@@ -401,6 +437,7 @@ public final class SandboxRunner implements SandboxHost,
         /** Caixa-preta adiada (troca com sessao viva):
          *  abre no launchPrepared, apos a antiga parar. */
         boolean blackBoxDeferred;
+        boolean usesWebView;
         File nativeRunsRoot;
         Prepared() {}
     }
@@ -465,6 +502,7 @@ public final class SandboxRunner implements SandboxHost,
                             String packageSlot) throws Exception {
         lastEndReason = null;
         endReasonLogged = false;
+        manualEndMarked = false;
         try {
             return prepareInner(host, apk, manifest, storage,
                     permissions, projectKey, log, progress,
@@ -818,6 +856,10 @@ public final class SandboxRunner implements SandboxHost,
 
     void dismissExternalIntents(String why) { externalOps.dismissExternalIntents(why); }
 
+    void dismissPermissionRequests(String why) {
+        permissionOps.dismissAll(why);
+    }
+
     static String oneLine(String text) { return SandboxExternalIntents.oneLine(text); }
 
     static String describeExternalIntent(Intent intent,
@@ -1110,8 +1152,28 @@ public final class SandboxRunner implements SandboxHost,
     /** Stop pedido de fora (botao Parar, troca de projeto,
      *  relancamento): motivo no console se havia sessao. */
     public void stop() {
-        stopWithReason("parada pedida na IDE"
+        stopManualWithReason("parada pedida na IDE"
                 + " (stop/troca de projeto/relançamento)");
+    }
+
+    /** Marca o encerramento como intencional na
+     *  caixa-preta ANTES de qualquer destroy do guest
+     *  (append+fsync): guest nativo pode derrubar o
+     *  processo no onDestroy ao sair pelo back, e sem o
+     *  marcador a IDE so via morte sem FIM e mostrava
+     *  caixa-preta de crash pra um fechamento manual.
+     *  Crash sem marcador continua reportado como antes. */
+    public void markManualEnd(String reason) {
+        if (manualEndMarked || !blackBoxOpen) return;
+        manualEndMarked = true;
+        blackBox("ENCERRAMENTO MANUAL " + reason);
+    }
+
+    /** Parada intencional (stop/troca/recriacao): marca
+     *  antes do teardown e para com o motivo de sempre. */
+    public void stopManualWithReason(String reason) {
+        markManualEnd(reason);
+        stopWithReason(reason);
     }
 
     /** Stop com motivo proprio (preview isolado: parada,

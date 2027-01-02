@@ -65,6 +65,8 @@ public final class SandboxLauncher {
      *  build termina, mas nao lanca nem ressuscita o
      *  preview que o usuario encerrou. */
     boolean stopDuringBuild;
+    /** MCP preview_run mode=system: so nesta chamada. */
+    public boolean systemOverrideNext;
 
     /** Consome o Parar-durante-build (1x, sem envenenar
      *  o proximo launch). */
@@ -241,6 +243,21 @@ public final class SandboxLauncher {
         }
         lastTarget = target;
         lastApk = apk;
+        // Preview system: separado do virtual, nao
+        // passa pelo sandbox. Build ja rodou (dex pronto
+        // reaproveitado); aqui so payload incremental.
+        boolean systemMode = systemOverrideNext
+                || (isolatedOverride == null
+                        && com.opus.engine.systempreview
+                                .SystemPreviewPrefs.isSystem(
+                                        host.activity,
+                                        target.dir));
+        systemOverrideNext = false;
+        if (systemMode) {
+            launching = false;
+            SystemPreviewLaunch.launch(host, target, apk);
+            return;
+        }
         lastForceEmbedded = Boolean.FALSE.equals(isolatedOverride);
         lastIsolatedOverride = isolatedOverride;
         boolean isolated = isolatedOverride != null
@@ -327,6 +344,12 @@ public final class SandboxLauncher {
      * (build ou launch já em andamento), nada novo começou.
      */
     public boolean runInSandbox(final Boolean isolatedOverride) {
+        return runInSandbox(isolatedOverride, "preview", "");
+    }
+
+    public boolean runInSandbox(final Boolean isolatedOverride,
+                                final String buildOrigin,
+                                final String buildTool) {
         if (host.building) {
             host.activity.notice(I18n.t("s442"));
             return false;
@@ -352,8 +375,12 @@ public final class SandboxLauncher {
                 ProjectManager.projectOutputsDir(
                         host.activity, host.project.dir),
                 "preview.apk");
+        // Hit so com o preview.apk montado pelo preview:
+        // cair pro APK normal (app.apk/nomeado, outra
+        // variante sem debug injetado) entregava artefato
+        // que nao era o da chave gravada.
         File cachedApk = previewApk.isFile()
-                ? previewApk : host.buildInstallBox.existingApk();
+                ? previewApk : null;
         final String buildKey =
                 host.previewKeys.previewBuildKey(host.project);
         if (cachedApk != null && buildKey.equals(host.previewKeys.readPreviewKey())) {
@@ -378,6 +405,12 @@ public final class SandboxLauncher {
                 // Build pesado nao pode disputar CPU com a UI.
                 android.os.Process.setThreadPriority(
                         android.os.Process.THREAD_PRIORITY_BACKGROUND);
+                com.opus.engine.build.BuildSession.OriginScope
+                        scope = com.opus.engine.build
+                                .BuildSession.markOrigin(
+                                        buildOrigin, "",
+                                        buildTool, "preview",
+                                        "");
                 try {
                     Models.BuildResult result = BuildEngine.buildPreview(
                             host.activity, target,
@@ -456,6 +489,8 @@ public final class SandboxLauncher {
                             host.updatePreviewStatus();
                         }
                     });
+                } finally {
+                    scope.close();
                 }
             }
         });

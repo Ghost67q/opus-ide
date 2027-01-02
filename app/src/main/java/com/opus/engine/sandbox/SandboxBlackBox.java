@@ -237,6 +237,9 @@ public final class SandboxBlackBox {
     public static LastEnd refreshLastEnd(Context host,
     String projectKey) { return BlackBoxDeath.refreshLastEnd(host, projectKey); }
 
+    public static String manualEndReason(Context host,
+    String projectKey) { return BlackBoxDeath.manualEndReason(host, projectKey); }
+
     static String fimReasonOf(String line) { return BlackBoxDeath.fimReasonOf(line); }
 
     static int sessionPidOf(List<String> lines) { return BlackBoxDeath.sessionPidOf(lines); }

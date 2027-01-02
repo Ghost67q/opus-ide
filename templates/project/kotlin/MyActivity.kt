@@ -11,7 +11,7 @@ class MyActivity : Activity() {
         super.onCreate(savedInstanceState)
 
         val text = TextView(this).apply {
-            text = "OlÃ¡, {{nameJava}}!"
+            text = "Olá!, {{nameJava}}!"
             gravity = Gravity.CENTER
             textSize = 22f
         }

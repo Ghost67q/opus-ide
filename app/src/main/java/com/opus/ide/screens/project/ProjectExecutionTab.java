@@ -86,6 +86,15 @@ public abstract class ProjectExecutionTab extends ProjectLoggerTab {
         mcpActions.mcpSimulateCrash();
     }
 
+    public org.json.JSONObject mcpSetInternetLive(
+            boolean allowed) {
+        return mcpActions.mcpSetInternetLive(allowed);
+    }
+
+    public boolean mcpRestartPreview() {
+        return mcpActions.mcpRestartPreview();
+    }
+
     public org.json.JSONObject mcpPreviewStatusDetail() {
         return mcpActions.mcpPreviewStatusDetail();
     }
@@ -345,8 +354,6 @@ public abstract class ProjectExecutionTab extends ProjectLoggerTab {
     }
 
     public void stopPreviewInstance() {
-        com.opus.ide.plugins.PluginEvents.previewStopped(
-                activity, project, "stopped");
         previewFullscreenSection.closePreviewFullscreen(false);
         sandboxLauncher.cancelPendingLaunch();
         sandboxRunner.stop();

@@ -54,14 +54,57 @@ public class InstallUserService extends Binder {
     }
 
     private String doInstall(String apkPath) {
-        if (apkPath == null || apkPath.isEmpty()) return "ERR\ncaminho do APK vazio";
-        String tmp = "/data/local/tmp/opus-install.apk";
-        String script = "cp " + quote(apkPath) + " " + tmp
-                + " && pm install -r -t --user 0 " + tmp
-                + "; code=$?; rm -f " + tmp + "; exit $code";
-        ShellResult result = shell(script);
-        boolean ok = result.exit == 0 && result.output.contains("Success");
+        if (apkPath == null || apkPath.isEmpty()) {
+            return "ERR\ncaminho do APK vazio";
+        }
+        // Tmp unico por execucao: nome fixo colidia entre
+        // instalacoes simultaneas e reaproveitava resto velho.
+        String tmp = "/data/local/tmp/opus-install-"
+                + Process.myPid() + "-"
+                + System.currentTimeMillis() + ".apk";
+        int user = currentUser();
+        String flags = " -r -t -d --user " + user + " ";
+        ShellResult result = shell("cp " + quote(apkPath)
+                + " " + tmp + " && test -s " + tmp);
+        String target = tmp;
+        if (result.exit != 0) {
+            // Shell nao leu a origem (pasta privada/escopo):
+            // tenta o caminho original direto antes de desistir.
+            target = apkPath;
+        }
+        result = shell("pm install" + flags + quote(target));
+        if (!succeeded(result) && transientFailure(result.output)) {
+            // Um retry so, pra falha transitoria do servico
+            // de pacotes. Erro do pacote nao repete.
+            try { Thread.sleep(1500); } catch (Exception ignored) {}
+            result = shell("pm install" + flags + quote(target));
+        }
+        shell("rm -f " + tmp);
+        boolean ok = succeeded(result);
         return (ok ? "OK\n" : "ERR\n") + result.output.trim();
+    }
+
+    private static boolean succeeded(ShellResult result) {
+        return result.exit == 0
+                && result.output.contains("Success");
+    }
+
+    private static boolean transientFailure(String output) {
+        if (output == null) return false;
+        String m = output.toUpperCase(java.util.Locale.US);
+        return m.contains("INSTALL_FAILED_INTERNAL_ERROR")
+                || m.contains("BROKEN PIPE")
+                || m.contains("FAILURE CALLING SERVICE")
+                || m.contains("SERVICE NOT FOUND");
+    }
+
+    private int currentUser() {
+        ShellResult result = shell("am get-current-user");
+        try {
+            return Integer.parseInt(result.output.trim());
+        } catch (Exception e) {
+            return 0;
+        }
     }
 
     private static final class ShellResult {
@@ -96,9 +139,20 @@ public class InstallUserService extends Binder {
             String line;
             while ((line = reader.readLine()) != null) {
                 out.append(line).append('\n');
-                if (out.length() > 512 * 1024) break;
+                // Drena ate o fim mesmo com saida grande:
+                // parar de ler trava o processo no pipe.
+                if (out.length() > 512 * 1024) {
+                    out.delete(0, out.length() - 512 * 1024);
+                }
             }
-            result.exit = process.waitFor();
+            if (!process.waitFor(10,
+                    java.util.concurrent.TimeUnit.MINUTES)) {
+                process.destroyForcibly();
+                out.append("timeout no pm install\n");
+                result.exit = -2;
+            } else {
+                result.exit = process.exitValue();
+            }
         } catch (Exception e) {
             out.append(e.getMessage());
         }

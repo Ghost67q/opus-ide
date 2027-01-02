@@ -36,9 +36,9 @@ import com.opus.ide.core.MainActivity;
  * ProjectScreenBase (estado/cabecalho/abas) ->
  * ProjectFilesTab -> ProjectBuildTab -> ProjectLoggerTab
  * -> ProjectExecutionTab -> ProjectConsoleTab
- * -> ProjectPluginsTab -> ProjectScreen.
+ * -> ProjectScreen.
  */
-public final class ProjectScreen extends ProjectPluginsTab {
+public final class ProjectScreen extends ProjectConsoleTab {
 
     public ProjectScreen(MainActivity activity) {
         super(activity);

@@ -66,7 +66,10 @@ public final class McpConfirmations {
                 "awaiting_confirmation",
                 "Awaiting user confirmation", now);
         if (manager.host != null) {
-            manager.host.requestConfirmation(info(client, tool, argsCopy),
+            JSONObject info = info(client, tool, argsCopy);
+            try { info.put("confirmationId", confirmationId); }
+            catch (Throwable ignored) {}
+            manager.host.requestConfirmation(info,
                     new McpHost.ConfirmationCallback() {
                         @Override public void onDecision(boolean approved) {
                             decide(confirmationId, approved);
@@ -90,24 +93,18 @@ public final class McpConfirmations {
         return out;
     }
 
-    /** Diálogo: argumentos redigidos e truncados, nunca crus. */
+    /** Dialogo: resumo estruturado, nunca JSON bruto. */
     private JSONObject info(String client, McpToolRegistry.Tool tool,
                             JSONObject args) {
-        JSONObject info = new JSONObject();
-        try {
-            info.put("client", client);
-            info.put("tool", tool.name);
-            info.put("operation", tool.description);
-            info.put("project", args.optString("project",
-                    manager.currentProjectPath()));
-            info.put("resources", McpHistory.truncate(
-                    McpHistory.redactArgs(args).toString(), 2000));
-            info.put("consequences", tool.consequences);
-            info.put("ideLogs", args.optBoolean("includeIdeLogs",
-                    false) || "ide".equals(
-                    args.optString("category", "")));
-        } catch (Throwable ignored) {}
-        return info;
+        return McpConfirmInfo.build(manager, client, tool, args);
+    }
+
+    private void notifyDecided(String confirmationId) {
+        if (manager.host != null) {
+            try {
+                manager.host.confirmationDecided(confirmationId);
+            } catch (Throwable ignored) {}
+        }
     }
 
     public void decide(String confirmationId, boolean approved) {
@@ -125,6 +122,7 @@ public final class McpConfirmations {
                 manager.history.log("confirmation",
                         entry.optString("client") + " had "
                                 + entry.optString("tool") + " expired");
+                notifyDecided(confirmationId);
                 manager.notifyChanged();
                 return;
             }
@@ -134,6 +132,7 @@ public final class McpConfirmations {
                 manager.history.log("confirmation",
                         entry.optString("client") + " had "
                                 + entry.optString("tool") + " rejected");
+                notifyDecided(confirmationId);
                 manager.notifyChanged();
                 return;
             }
@@ -145,12 +144,14 @@ public final class McpConfirmations {
             if (token == null) {
                 finishLocked(entry, "rejected",
                         "Token was revoked or disabled before execution.");
+                notifyDecided(confirmationId);
                 manager.notifyChanged();
                 return;
             }
             if (tool == null) {
                 finishLocked(entry, "failed",
                         "Unknown MCP tool: " + entry.optString("tool"));
+                notifyDecided(confirmationId);
                 manager.notifyChanged();
                 return;
             }
@@ -159,6 +160,7 @@ public final class McpConfirmations {
                 finishLocked(entry, "rejected",
                         "Permission changed to block before execution: "
                                 + tool.name);
+                notifyDecided(confirmationId);
                 manager.notifyChanged();
                 return;
             }
@@ -167,15 +169,35 @@ public final class McpConfirmations {
             } catch (Throwable ignored) {}
             args = copyOf(entry.optJSONObject("args"));
         }
-        JSONObject outcome = manager.execute(token,
-                entry.optString("client"), tool, args,
-                System.currentTimeMillis());
-        synchronized (entry) {
-            finishLocked(entry,
-                    outcome.optBoolean("isError") ? "failed" : "completed",
-                    outcome.toString());
-        }
-        manager.notifyChanged();
+        // Executar a ferramenta aprovada NUNCA na thread de quem
+        // decidiu: o dialog de confirmacao decide na thread
+        // principal, e ferramenta que espera callback da main
+        // (browser_open/browser_js postam na main e aguardam
+        // latch) deadlockava a UI ate o timeout. A confirmacao
+        // ja e assincrona (status approved -> completed/failed,
+        // consulta por confirmations_get), entao a execucao vai
+        // sempre para uma thread propria.
+        final JSONObject execToken = token;
+        final McpToolRegistry.Tool execTool = tool;
+        final JSONObject execArgs = args;
+        final String execClient = entry.optString("client");
+        Thread worker = new Thread(new Runnable() {
+            @Override public void run() {
+                JSONObject outcome = manager.execute(execToken,
+                        execClient, execTool, execArgs,
+                        System.currentTimeMillis());
+                synchronized (entry) {
+                    finishLocked(entry,
+                            outcome.optBoolean("isError")
+                                    ? "failed" : "completed",
+                            outcome.toString());
+                }
+                notifyDecided(confirmationId);
+                manager.notifyChanged();
+            }
+        }, "mcp-confirm-execute");
+        worker.setDaemon(true);
+        worker.start();
     }
 
     private void finishLocked(JSONObject entry, String status,
@@ -266,6 +288,7 @@ public final class McpConfirmations {
                         && "pending".equals(entry.optString("status"))) {
                     finishLocked(entry, "rejected",
                             "Token was revoked or disabled.");
+                    notifyDecided(entry.optString("id"));
                     changed = true;
                 }
             }
@@ -292,6 +315,7 @@ public final class McpConfirmations {
                         && now > entry.optLong("expiresAt")) {
                     finishLocked(entry, "expired",
                             "Confirmation expired before the user decided.");
+                    notifyDecided(item.getKey());
                 } else if (!"pending".equals(status)
                         && !"approved".equals(status)
                         && now - entry.optLong("finishedAt", now)

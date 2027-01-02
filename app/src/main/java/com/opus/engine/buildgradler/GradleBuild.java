@@ -42,6 +42,8 @@ final class GradleBuild {
     private static Models.BuildResult execute(
             GradleBuildPlan plan) throws Exception {
         GradleRunState.checkCancelled();
+        plan.apkSnapshot = GradleApkFind.snapshot(
+                plan.work, plan.task);
         int exit = GradleRunner.runWithOomRetry(plan.builder, plan.log);
         if (exit != 0 && plan.previewLean && GradleRunState.lastTaskNotFound) {
             // AGP do projeto sem alguma tarefa enxuta:

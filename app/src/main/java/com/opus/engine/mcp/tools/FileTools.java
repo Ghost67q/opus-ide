@@ -64,11 +64,17 @@ public final class FileTools {
             return out;
         }
         if ("files_write".equals(name)) {
+            JSONArray batch = args.optJSONArray("files");
+            if (batch != null) {
+                return writeBatch(project, batch);
+            }
             File file = ProjectManager.resolveInside(project.dir, path);
-            String before = file.isFile() ? Files.readText(file) : "";
+            boolean existed = file.isFile();
+            String before = existed ? Files.readText(file) : "";
             String content = args.optString("content", "");
             Files.writeText(file, content);
             return new JSONObject().put("path", path).put("written", true)
+                    .put("created", !existed)
                     .put("diff", diff(before, content));
         }
         if ("files_edit".equals(name)) {
@@ -127,20 +133,32 @@ public final class FileTools {
                     .put("diff", diff(before, after.toString()));
         }
         if ("files_delete".equals(name)) {
-            File file = ProjectManager.resolveInside(project.dir, path);
-            if (file.getCanonicalPath().equals(
-                    project.dir.getCanonicalPath())) {
-                throw new Exception("Deleting the project root is not allowed");
-            }
-            Files.deleteRecursive(file);
-            return new JSONObject().put("deleted", path);
+            return deleteBatch(project, args, path);
         }
         if ("files_mkdir".equals(name)) {
-            File dir = ProjectManager.resolveInside(project.dir, path);
-            if (!dir.mkdirs() && !dir.isDirectory()) {
-                throw new Exception("Could not create " + path);
+            List<String> paths = pathList(args, path);
+            List<File> dirs = new ArrayList<File>();
+            for (String item : paths) {
+                File dir = ProjectManager.resolveInside(
+                        project.dir, item);
+                if (dir.isFile()) {
+                    throw new Exception(
+                            "Path is a file, not a folder: "
+                                    + item);
+                }
+                dirs.add(dir);
             }
-            return new JSONObject().put("created", path);
+            JSONArray created = new JSONArray();
+            for (int i = 0; i < dirs.size(); i++) {
+                File dir = dirs.get(i);
+                if (!dir.mkdirs() && !dir.isDirectory()) {
+                    throw new Exception("Could not create "
+                            + paths.get(i));
+                }
+                created.put(paths.get(i));
+            }
+            return new JSONObject().put("created", created)
+                    .put("count", created.length());
         }
         if ("files_rename".equals(name)) {
             File file = ProjectManager.resolveInside(project.dir, path);
@@ -174,6 +192,124 @@ public final class FileTools {
                     .put("to", args.optString("destination", ""));
         }
         throw new Exception("Unknown file tool: " + name);
+    }
+
+    /** paths[] ou path unico, deduplicado, teto de 200. */
+    static List<String> pathList(JSONObject args, String path)
+            throws Exception {
+        List<String> out = new ArrayList<String>();
+        JSONArray array = args.optJSONArray("paths");
+        if (array != null) {
+            for (int i = 0; i < array.length(); i++) {
+                String item = array.optString(i, "").trim();
+                if (!item.isEmpty() && !out.contains(item)) {
+                    out.add(item);
+                }
+            }
+        }
+        if (path != null && !path.trim().isEmpty()
+                && !out.contains(path.trim())) {
+            out.add(path.trim());
+        }
+        if (out.isEmpty()) {
+            throw new Exception(
+                    "Missing required parameter: path or paths");
+        }
+        if (out.size() > 200) {
+            throw new Exception("Too many paths: "
+                    + out.size() + " (max 200 per call)");
+        }
+        return out;
+    }
+
+    /**
+     * Delecao em lista: valida todos os itens antes de
+     * apagar qualquer um; item fora do projeto, raiz ou
+     * inexistente cancela a chamada inteira nomeando o item.
+     */
+    private static JSONObject deleteBatch(
+            Models.ProjectInfo project, JSONObject args,
+            String path) throws Exception {
+        List<String> paths = pathList(args, path);
+        List<File> targets = new ArrayList<File>();
+        List<String> kept = new ArrayList<String>();
+        String root = project.dir.getCanonicalPath();
+        for (String item : paths) {
+            File file = ProjectManager.resolveInside(
+                    project.dir, item);
+            String canonical = file.getCanonicalPath();
+            if (canonical.equals(root)) {
+                throw new Exception("Deleting the project root"
+                        + " is not allowed: " + item);
+            }
+            if (!file.exists()) {
+                throw new Exception("Path not found, nothing"
+                        + " deleted: " + item);
+            }
+            boolean covered = false;
+            for (File parent : targets) {
+                if (canonical.startsWith(
+                        parent.getCanonicalPath()
+                                + File.separator)) {
+                    covered = true;
+                    break;
+                }
+            }
+            if (!covered) {
+                targets.add(file);
+                kept.add(item);
+            }
+        }
+        JSONArray deleted = new JSONArray();
+        for (int i = 0; i < targets.size(); i++) {
+            Files.deleteRecursive(targets.get(i));
+            deleted.put(kept.get(i));
+        }
+        return new JSONObject().put("deleted", deleted)
+                .put("count", deleted.length());
+    }
+
+    /** Criacao/escrita em lista: valida tudo antes. */
+    private static JSONObject writeBatch(
+            Models.ProjectInfo project, JSONArray batch)
+            throws Exception {
+        if (batch.length() == 0 || batch.length() > 200) {
+            throw new Exception("files must have 1..200 items");
+        }
+        List<File> targets = new ArrayList<File>();
+        List<String> paths = new ArrayList<String>();
+        List<String> contents = new ArrayList<String>();
+        for (int i = 0; i < batch.length(); i++) {
+            JSONObject item = batch.optJSONObject(i);
+            if (item == null) {
+                throw new Exception(
+                        "files[" + i + "] must be an object");
+            }
+            String itemPath = item.optString("path", "").trim();
+            if (itemPath.isEmpty() || !item.has("content")) {
+                throw new Exception("files[" + i
+                        + "] needs path and content");
+            }
+            File file = ProjectManager.resolveInside(
+                    project.dir, itemPath);
+            if (file.isDirectory()) {
+                throw new Exception(
+                        "Path is a folder: " + itemPath);
+            }
+            targets.add(file);
+            paths.add(itemPath);
+            contents.add(item.optString("content", ""));
+        }
+        JSONArray written = new JSONArray();
+        for (int i = 0; i < targets.size(); i++) {
+            boolean existed = targets.get(i).isFile();
+            Files.writeText(targets.get(i), contents.get(i));
+            written.put(new JSONObject()
+                    .put("path", paths.get(i))
+                    .put("created", !existed));
+        }
+        return new JSONObject().put("written", written)
+                .put("count", written.length());
     }
 
     /**

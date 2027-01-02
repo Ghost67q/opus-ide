@@ -105,6 +105,14 @@ final class SandboxContextServices {
                 || "display".equals(name)
                 || "input".equals(name)
                 || "captioning".equals(name)
+                // TextClassifier real: stub contido
+                // devolvia null em suggestSelection e o
+                // Chromium estourava NPE em
+                // TextSelection.getSelectionStartIndex()
+                // ao selecionar texto (caixa-preta
+                // Portfolio). Servico do aparelho, sem
+                // permissao, igual app instalado.
+                || "textclassification".equals(name)
                 || "input_method".equals(name)
                 || "battery".equals(name)
                 || "thermal".equals(name)
@@ -138,19 +146,18 @@ final class SandboxContextServices {
         String detail = null;
         if ("camera".equals(name)) {
             permission = "android.permission.CAMERA";
-            detail = "listar cameras/caracteristicas e o "
-                    + "que app sem CAMERA ve no Android; "
-                    + "abrir a camera e barrado pelo "
-                    + "sistema (IDE sem CAMERA real), "
-                    + "mesmo com o toggle ligado";
+            detail = "recurso camera real consentido"
+                    + " e IDE com CAMERA: abre de"
+                    + " verdade como IDE (mesmo uid);"
+                    + " guest fecha o que abrir";
         } else if ("audio".equals(name)) {
             permission = "android.permission.RECORD_AUDIO";
-            detail = "volume/foco/modo sao ponte do "
-                    + "aparelho; AudioRecord/MediaRecorder "
-                    + "diretos nao passam pelo contexto e "
-                    + "o microfone e barrado pelo sistema "
-                    + "(IDE sem RECORD_AUDIO real), mesmo "
-                    + "com o toggle ligado";
+            detail = "volume/foco/modo sao ponte do"
+                    + " aparelho; microfone pelo estado"
+                    + " do recurso microphone"
+                    + " (AudioRecord direto nao passa"
+                    + " pelo contexto, limite"
+                    + " declarado)";
         } else if ("telephony".equals(name)
                 || "telephony_subscription_service"
                         .equals(name)) {
@@ -167,11 +174,12 @@ final class SandboxContextServices {
         } else if ("bluetooth".equals(name)) {
             permission =
                     "android.permission.BLUETOOTH_CONNECT";
-            detail = "so estado ligado/desligado passa; "
-                    + "ligar/descobrir/pareados e barrado "
-                    + "pelo sistema sem permissao real da "
-                    + "IDE; BluetoothAdapter estatico nao "
-                    + "passa pelo contexto";
+            detail = "recurso bluetooth real"
+                    + " consentido e IDE com permissao:"
+                    + " estado/pareados/descoberta"
+                    + " reais como IDE;"
+                    + " BluetoothAdapter estatico nao"
+                    + " passa pelo contexto";
         } else if ("nfc".equals(name)) {
             permission = "android.permission.NFC";
             detail = "so estado passa; acao NFC e "
@@ -412,6 +420,33 @@ final class SandboxContextServices {
             return null;
         }
         if (Context.AUDIO_SERVICE.equals(name)) {
+            // Microfone: AudioManager segue som/volume;
+            // AudioRecord/MediaRecorder diretos nao
+            // passam pelo contexto (limite honesto).
+            int micMode = SandboxResourceAdapters.mode(
+                    ctx, "microphone");
+            SandboxResourceAdapters.logMode(ctx, name,
+                    "microphone",
+                    micMode == SandboxResourceAdapters
+                            .REAL
+                            ? "AudioRecord/MediaRecorder"
+                                    + " diretos gravam de"
+                                    + " verdade (IDE com"
+                                    + " RECORD_AUDIO, mesmo"
+                                    + " uid)"
+                            : "sem gravacao simulada;"
+                                    + " AudioRecord direto"
+                                    + " nao e interceptavel"
+                                    + " e, se a IDE ja tem"
+                                    + " RECORD_AUDIO de"
+                                    + " outro projeto, o"
+                                    + " sistema pode deixar"
+                                    + " gravar mesmo sem"
+                                    + " consentimento"
+                                    + " (limite, mesmo uid);"
+                                    + " sem a permissao real"
+                                    + " da IDE o sistema"
+                                    + " barra");
             if (ctx.permissions.soundAllowed()
                     && ctx.permissions.volumeAllowed()) {
                 logBridgeLimit(name);
@@ -443,6 +478,88 @@ final class SandboxContextServices {
                     "getSystemService(audio) contido: "
                             + "null (stub nao materializou, "
                             + "real nao entregue)");
+            return null;
+        }
+        // Recursos: estado manda no servico entregue.
+        // Real consentido + IDE com permissao do
+        // sistema = manager real; resto = clone
+        // contido/simulado, nunca o real disfarcado.
+        if (Context.LOCATION_SERVICE.equals(name)
+                || "camera".equals(name)
+                || "bluetooth".equals(name)) {
+            String resource =
+                    Context.LOCATION_SERVICE.equals(name)
+                            ? "location" : name;
+            int mode = SandboxResourceAdapters.mode(
+                    ctx, resource);
+            if (mode == SandboxResourceAdapters.REAL) {
+                SandboxResourceAdapters.logMode(ctx,
+                        name, resource,
+                        "manager real do aparelho"
+                                + " (IDE com permissao do"
+                                + " sistema); guest fecha o"
+                                + " que abrir, isolado mata"
+                                + " no stop, embutido pode"
+                                + " segurar camera/mic se o"
+                                + " guest nao fechar");
+                return ctx.hostSystemService(name);
+            }
+            String detail;
+            if ("location".equals(resource)) {
+                detail = mode
+                        == SandboxResourceAdapters
+                                .SIMULATED
+                        ? "posicao falsa gps/network,"
+                                + " providers ligados,"
+                                + " updates ate"
+                                + " removeUpdates/stop"
+                        : "sem posicao (SecurityException"
+                                + " como sem permissao;"
+                                + " real bloqueado responde"
+                                + " vazio logado)";
+            } else if ("camera".equals(resource)) {
+                detail = "lista/caracteristicas publicas"
+                        + " do aparelho, abertura contida"
+                        + " pelo pacote do guest (nunca"
+                        + " abre como IDE); sem frame"
+                        + " falso Camera2/CameraX"
+                        + " (limite declarado)";
+            } else {
+                detail = "adapter desligado, sem"
+                        + " pareados/descoberta;"
+                        + " BluetoothAdapter estatico nao"
+                        + " passa pelo contexto (limite,"
+                        + " mesmo uid)";
+            }
+            SandboxResourceAdapters.logMode(ctx, name,
+                    resource, detail);
+            Object stub = containedService(name);
+            if (stub != null) return stub;
+            ctx.logContainedOnce("service-null|" + name,
+                    "getSystemService(" + name
+                            + ") contido: null (stub nao"
+                            + " materializou, real nao"
+                            + " entregue)");
+            return null;
+        }
+        if (Context.NOTIFICATION_SERVICE.equals(name)) {
+            int mode = SandboxResourceAdapters.mode(
+                    ctx, "notifications");
+            SandboxResourceAdapters.logMode(ctx, name,
+                    "notifications",
+                    mode == SandboxResourceAdapters.REAL
+                            ? "posta fora do preview como"
+                                    + " IDE (mesmo uid)"
+                            : "contida local, nunca posta"
+                                    + " como IDE");
+            Object stub = containedService(name);
+            if (stub != null) return stub;
+            ctx.logContainedOnce(
+                    "service-null|notification",
+                    "getSystemService(notification)"
+                            + " contido: null (stub nao"
+                            + " materializou, real nao"
+                            + " entregue)");
             return null;
         }
         if (isContainedService(name)) {

@@ -90,6 +90,31 @@ final class SandboxLooperGuard {
                 + "processo vivo neste instante) · pilha do "
                 + "main: " + framesSummary(main.getStackTrace())
                 + " · " + SandboxBlackBox.heapLine());
+        // Dump completo 1x por travamento: a pilha truncada
+        // de 8 frames nao mostra quem segura o lock nem a
+        // thread que o main espera (caso WebView/Chromium).
+        try {
+            StringBuilder dump = new StringBuilder();
+            for (java.util.Map.Entry<Thread, StackTraceElement[]>
+                    entry : Thread.getAllStackTraces()
+                            .entrySet()) {
+                Thread t = entry.getKey();
+                StackTraceElement[] frames = entry.getValue();
+                if (frames == null || frames.length == 0) {
+                    continue;
+                }
+                dump.append("\n  [").append(t.getName())
+                        .append("] ").append(t.getState());
+                int limit = Math.min(frames.length, 24);
+                for (int i = 0; i < limit; i++) {
+                    dump.append("\n    at ")
+                            .append(frames[i]);
+                }
+                if (dump.length() > 12000) break;
+            }
+            shield.r.blackBox("dump de threads do travamento:"
+                    + dump);
+        } catch (Throwable ignored) {}
     }
 
     /**

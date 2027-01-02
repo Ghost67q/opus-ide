@@ -211,15 +211,26 @@ public final class ShizukuBridge {
                 callback.onResult(false);
                 return;
             }
-            pendingPermission = callback;
+            final PermissionCallback previous =
+                    pendingPermission;
+            pendingPermission = previous == null ? callback
+                    : new PermissionCallback() {
+                        @Override public void onResult(
+                                boolean granted) {
+                            previous.onResult(granted);
+                            callback.onResult(granted);
+                        }
+                    };
             Shizuku.requestPermission(REQUEST_CODE);
             // Rede de segurança: se o Shizuku não responder em 60s,
             // devolve o estado atual em vez de travar a tela.
             new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
                 @Override public void run() {
-                    if (pendingPermission == callback) {
+                    if (pendingPermission != null) {
+                        PermissionCallback pending =
+                                pendingPermission;
                         pendingPermission = null;
-                        callback.onResult(hasPermission());
+                        pending.onResult(hasPermission());
                     }
                 }
             }, 60000);
@@ -236,13 +247,23 @@ public final class ShizukuBridge {
      */
     public static void installSilently(Context ctx, String apkAbsolutePath,
                                        InstallCallback callback) {
+        long size = 0;
+        try {
+            size = new java.io.File(apkAbsolutePath).length();
+        } catch (Throwable ignored) {}
+        // APK grande precisa de mais tempo que o fixo antigo;
+        // bind travado, ao contrario, falha rapido abaixo.
+        long installTimeout = Math.min(900000L,
+                120000L + size / (1024L * 1024L) * 1000L);
         transact(ctx, InstallUserService.TRANSACTION_INSTALL,
-                new String[]{apkAbsolutePath}, callback);
+                new String[]{apkAbsolutePath}, callback,
+                installTimeout);
     }
 
     private static void transact(final Context ctx, final int transaction,
                                  final String[] arguments,
-                                 final InstallCallback callback) {
+                                 final InstallCallback callback,
+                                 final long installTimeoutMs) {
         if (callback == null) return;
         if (!isBinderAlive()) {
             callback.onResult(false, "Shizuku não está rodando");
@@ -253,14 +274,22 @@ public final class ShizukuBridge {
             return;
         }
         try {
+            if (Shizuku.isPreV11()) {
+                callback.onResult(false,
+                        "Shizuku antigo demais (pre-v11)");
+                return;
+            }
+        } catch (Throwable ignored) {}
+        try {
             ComponentName component = new ComponentName(ctx, InstallUserService.class);
             final Shizuku.UserServiceArgs args = new Shizuku.UserServiceArgs(component)
                     .daemon(false)
                     .processNameSuffix("installer")
                     .debuggable(false)
-                    .version(3);
+                    .version(4);
 
             final boolean[] finished = new boolean[]{false};
+            final boolean[] connected = new boolean[]{false};
             final Handler handler = new Handler(Looper.getMainLooper());
             final ServiceConnection[] holder = new ServiceConnection[1];
 
@@ -275,6 +304,9 @@ public final class ShizukuBridge {
             ServiceConnection connection = new ServiceConnection() {
                 @Override
                 public void onServiceConnected(ComponentName name, final IBinder binder) {
+                    connected[0] = true;
+                    handler.removeCallbacks(timeout);
+                    handler.postDelayed(timeout, installTimeoutMs);
                     // A transação (pm install) roda fora da tela:
                     // na thread principal ela congelava e o Android
                     // fechava a IDE por ANR.
@@ -312,6 +344,9 @@ public final class ShizukuBridge {
 
                 @Override
                 public void onServiceDisconnected(ComponentName name) {
+                    // Depois de conectado a transacao pode ainda
+                    // responder; quem decide e ela ou o timeout.
+                    if (connected[0]) return;
                     handler.removeCallbacks(timeout);
                     finishOnce(finished, callback, false,
                             "Serviço do Shizuku desconectou");
@@ -333,9 +368,9 @@ public final class ShizukuBridge {
             };
             holder[0] = connection;
             Shizuku.bindUserService(args, connection);
-            handler.postDelayed(timeout,
-                    transaction == InstallUserService.TRANSACTION_INSTALL
-                            ? 180000 : 60000);
+            // Bind em 20s ou falha com fallback: era aqui
+            // que ficava "tentando instalar" sem sair do lugar.
+            handler.postDelayed(timeout, 20000);
         } catch (Throwable t) {
             callback.onResult(false, "Shizuku: " + t.getMessage());
         }

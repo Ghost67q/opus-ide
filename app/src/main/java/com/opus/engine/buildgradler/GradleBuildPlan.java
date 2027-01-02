@@ -42,6 +42,8 @@ final class GradleBuildPlan {
     ProcessBuilder builder;
     /** Props de assinatura do init script; apagar no fim. */
     File signPropsFile;
+    /** APKs de saida antes do build (escolha pos-build). */
+    java.util.Map<String, String> apkSnapshot;
 
     GradleBuildPlan(Context ctx, Models.ProjectInfo project,
             BuildEngine.Listener log, boolean preview,

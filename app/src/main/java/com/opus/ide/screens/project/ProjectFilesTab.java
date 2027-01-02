@@ -113,7 +113,7 @@ public abstract class ProjectFilesTab extends ProjectScreenBase {
         if (previewVisible) {
             return sandboxRunner.handleBackPressed();
         }
-        // Logger/Console/Plugins (menu de tres pontinhos):
+        // Logger/Console (menu de tres pontinhos):
         // voltar retorna pra aba principal anterior.
         if (backToPrimaryTab()) return true;
         return tab == TAB_FILES && explorer != null

@@ -30,8 +30,9 @@ import java.io.FileOutputStream;
 
 /** * Contexto controlado entregue ao app em preview: so * delega. Cada area mora no seu helper: storage,
  * permissoes, identidade, servicos, navegacao, * broadcasts, log de contencao, estado do guest e
- * wrappers create*Context. * * getBaseContext() devolve o proprio sandbox: unwrap de
- * ContextWrapper para aqui e nunca alcança o contexto * da IDE. Wrappers devolvem outro SandboxContext
+ * wrappers create*Context. * * getBaseContext() devolve um SandboxContext terminal
+ * da sessao: unwrap de ContextWrapper termina (devolver
+ * o proprio sandbox girava infinito no WebView/Chromium). Wrappers devolvem outro SandboxContext
  * compartilhando o mesmo estado da sessao. */ public final class SandboxContext extends ContextWrapper {
 
     final SandboxContextStorage storageOps = new SandboxContextStorage(this);
@@ -78,7 +79,40 @@ import java.io.FileOutputStream;
         this.guestOps.themeRes = other.guestOps.themeRes;
     }
 
-    /** Unwrap para no sandbox: guest nunca chega a IDE. */ @Override public Context getBaseContext() { return this; }
+    /** True so no contexto terminal do unwrap. */
+    boolean terminal;
+
+    /**
+     * Unwrap termina, sem girar pra sempre: devolver
+     * `this` aqui fazia qualquer loop de unwrap do
+     * framework/Chromium (while ContextWrapper:
+     * ctx = ctx.getBaseContext()) girar infinito na
+     * thread principal — provado no WebView do guest
+     * (main RUNNABLE em WebViewChromium.init, nenhum
+     * lock segurado, heap em GC, ANR; com contexto do
+     * host o mesmo WebView abria). Agora o primeiro
+     * passo do unwrap cai num SandboxContext terminal
+     * da sessao (identidade/storage/servicos contidos
+     * iguais) e o passo seguinte e a base real do
+     * host, como num app instalado: loop de unwrap do
+     * framework termina. Guest determinado que
+     * desembrulha ate o fim alcanca a base do host —
+     * mesmo uid, limite ja declarado do preview.
+     */
+    @Override public Context getBaseContext() {
+        if (terminal) return super.getBaseContext();
+        SandboxContext term = shared.terminalContext;
+        if (term == null
+                || term.deviceProtected != deviceProtected) {
+            term = new SandboxContext(hostBase(), this,
+                    deviceProtected);
+            term.terminal = true;
+            if (shared.terminalContext == null) {
+                shared.terminalContext = term;
+            }
+        }
+        return term;
+    }
 
     /** Base real do host, so para uso interno. */ Context hostBase() { return super.getBaseContext(); }
 

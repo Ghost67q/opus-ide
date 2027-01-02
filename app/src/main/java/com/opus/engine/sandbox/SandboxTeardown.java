@@ -139,6 +139,7 @@ final class SandboxTeardown {
         // abrir nada, ainda com a caixa-preta aberta pro
         // rastro; aprovação tardia não abre depois.
         r.dismissExternalIntents("sessão parando");
+        r.dismissPermissionRequests("sessão parando");
         // FIM so DEPOIS do destroy (fim do metodo): gravar
         // no inicio calava o log do destroy e mascarava
         // morte durante o stop como fim limpo.
@@ -148,6 +149,11 @@ final class SandboxTeardown {
         r.generation.incrementAndGet();
         if (r.active == r) r.active = null;
         r.sessionActive = false;
+        // Chromium volta a delegar pro host: WebView da
+        // IDE depois do preview nao herda asset do guest.
+        if (SandboxWebViewContext.guest == r.sandbox) {
+            SandboxWebViewContext.guest = null;
+        }
         r.mainHandler.removeCallbacks(r.finishPoll);
         try {
             android.view.Choreographer.getInstance()

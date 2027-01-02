@@ -92,7 +92,8 @@ public final class SandboxPackage {
         File root = new File(sandboxRoot, slotName);
         String fingerprint = fingerprint(apk);
         File marker = new File(root, ".fingerprint");
-        if (marker.isFile() && fingerprint.equals(readText(marker))) {
+        if (marker.isFile() && fingerprint.equals(readText(marker))
+                && extractionComplete(apk, root)) {
             SandboxPackage cached = scan(root);
             if (!cached.dexFiles.isEmpty()) {
                 cached.fingerprint = fingerprint;
@@ -199,6 +200,62 @@ public final class SandboxPackage {
         done.fromCache = false;
         done.makeDexReadOnly();
         return done;
+    }
+
+    /**
+     * Cache so vale com toda entrada extraivel presente
+     * no tamanho declarado: marcador casando com dex ou
+     * asset apagado/truncado reaproveitava pacote
+     * faltando classe em silencio.
+     */
+    private static boolean extractionComplete(File apk,
+            File root) {
+        ZipFile zip = null;
+        try {
+            zip = new ZipFile(apk);
+            Enumeration<? extends ZipEntry> entries =
+                    zip.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry entry = entries.nextElement();
+                String name = entry.getName();
+                if (entry.isDirectory()) continue;
+                File out = null;
+                if (isDex(name)) {
+                    out = new File(new File(root, "dex"),
+                            new File(name).getName());
+                } else if (name.startsWith("assets/")) {
+                    out = safe(new File(root, "assets"),
+                            name.substring(7));
+                } else if (name.startsWith("res/")) {
+                    out = safe(new File(root, "res"),
+                            name.substring(4));
+                } else if ("AndroidManifest.xml".equals(name)
+                        || "resources.arsc".equals(name)) {
+                    out = new File(root, name);
+                } else if (name.startsWith("lib/")
+                        && name.endsWith(".so")) {
+                    out = safe(new File(root, "lib"),
+                            name.substring(4));
+                } else if (isClasspathResource(name)) {
+                    out = safe(new File(root, "classpath"),
+                            name);
+                }
+                if (out == null) continue;
+                if (!out.isFile()
+                        || (entry.getSize() >= 0
+                                && out.length()
+                                        != entry.getSize())) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (zip != null) {
+                try { zip.close(); } catch (Exception ignored) {}
+            }
+        }
     }
 
     /** Soma dos tamanhos declarados das entradas extraíveis. */

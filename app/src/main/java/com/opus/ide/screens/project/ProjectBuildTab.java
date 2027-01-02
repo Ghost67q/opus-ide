@@ -31,6 +31,17 @@ public abstract class ProjectBuildTab extends ProjectFilesTab {
     final BuildTabBuildRunner buildRunner =
             new BuildTabBuildRunner(this);
 
+    final BuildSessionMirror buildMirror =
+            new BuildSessionMirror(this);
+
+    public TextView buildOriginView;
+
+    @Override public void onBuildSessionEvent(
+            com.opus.engine.build.BuildSession.Session session,
+            String event) {
+        buildMirror.apply(session, event);
+    }
+
     public ProjectBuildTab(MainActivity activity) { super(activity); }
 
     public void startBuild() {
@@ -81,6 +92,12 @@ public abstract class ProjectBuildTab extends ProjectFilesTab {
                     }
                 });
         buildCard.addView(buildButton, UiLayout.matchWrap());
+        // Origem do build (manual/MCP cliente tool/preview)
+        // + versao: quem chamou fica visivel na tela.
+        buildOriginView = UiText.caption(activity, "");
+        buildOriginView.setVisibility(View.GONE);
+        buildCard.addView(buildOriginView,
+                UiLayout.matchWrap());
         // Barra de progresso ("Pronto para criar o aplicativo")
         // só aparece quando o build inicia.
         buildProgressBox = UiLayout.column(activity);
@@ -136,6 +153,17 @@ public abstract class ProjectBuildTab extends ProjectFilesTab {
                     buildInstallBox.existingApk());
         }
         buildBox.addView(buildCard, UiLayout.matchWrap());
+        // Remontou no meio do build (troca de aba/projeto):
+        // estado atual da sessao entra na hora, sem esperar
+        // a proxima linha nem sair-e-entrar.
+        com.opus.engine.build.BuildSession.Session session =
+                com.opus.engine.build.BuildSession.forProject(
+                        buildProject.dir.getAbsolutePath());
+        if (session != null) {
+            // "step" mesmo terminado: remontar a aba nao
+            // repete o aviso de fim.
+            buildMirror.apply(session, "step");
+        }
         if (!lib && Prefs.runLocal(activity)) {
             buildBox.addView(UiLayout.spacer(activity, 14));
             if (execBox.getParent() != null) {

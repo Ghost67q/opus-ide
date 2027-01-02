@@ -3,6 +3,6 @@
 
 extern "C" JNIEXPORT jstring JNICALL
 {{jniName}}(JNIEnv* env, jclass clazz) {
-    std::string message = "OlÃ¡ do C++ (Clang)";
+    std::string message = "Olá! do C++ (Clang)";
     return env->NewStringUTF(message.c_str());
 }

@@ -50,8 +50,29 @@ public final class Installer {
     public static void installWithSession(Context ctx, File apk) throws IOException {
         if (!apk.isFile()) throw new IOException("APK não encontrado: " + apk.getName());
         PackageInstaller installer = ctx.getPackageManager().getPackageInstaller();
+        // Sessao antiga abandonada/incompleta da propria IDE
+        // nao pode travar a nova instalacao.
+        try {
+            for (PackageInstaller.SessionInfo info
+                    : installer.getMySessions()) {
+                if (!info.isActive()) {
+                    try { installer.abandonSession(
+                            info.getSessionId()); }
+                    catch (Throwable ignored) {}
+                }
+            }
+        } catch (Throwable ignored) {}
         PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
                 PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+        try {
+            android.content.pm.PackageInfo archive = ctx
+                    .getPackageManager().getPackageArchiveInfo(
+                            apk.getAbsolutePath(), 0);
+            if (archive != null && archive.packageName != null) {
+                params.setAppPackageName(archive.packageName);
+            }
+        } catch (Throwable ignored) {}
+        params.setSize(apk.length());
         if (Build.VERSION.SDK_INT >= 31) {
             params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED);
         }
@@ -61,7 +82,7 @@ public final class Installer {
             session = installer.openSession(sessionId);
             OutputStream out = session.openWrite("app.apk", 0, apk.length());
             InputStream in = new FileInputStream(apk);
-            byte[] buf = new byte[16384];
+            byte[] buf = new byte[65536];
             int n;
             try {
                 while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
@@ -91,6 +112,43 @@ public final class Installer {
             if (session != null) {
                 try { session.close(); } catch (Exception ignored) {}
             }
+        }
+    }
+
+    /**
+     * Melhor caminho disponivel: Shizuku pronto instala
+     * silencioso; qualquer falha dele cai pra sessao do
+     * Android uma unica vez. Quem chama confirma o pacote
+     * instalado (poll), entao sucesso nunca e presumido.
+     */
+    public static void installBest(final Context ctx,
+            final File apk) throws IOException {
+        if (!apk.isFile()) {
+            throw new IOException("APK não encontrado: "
+                    + apk.getName());
+        }
+        if (ShizukuBridge.isBinderAlive()
+                && ShizukuBridge.hasPermission()) {
+            ShizukuBridge.installSilently(ctx,
+                    apk.getAbsolutePath(),
+                    new ShizukuBridge.InstallCallback() {
+                        @Override public void onResult(
+                                boolean ok, String message) {
+                            if (ok) return;
+                            try {
+                                installWithSession(ctx, apk);
+                            } catch (Throwable t) {
+                                try { openApk(ctx, apk); }
+                                catch (Throwable ignored) {}
+                            }
+                        }
+                    });
+            return;
+        }
+        try {
+            installWithSession(ctx, apk);
+        } catch (IOException e) {
+            openApk(ctx, apk);
         }
     }
 

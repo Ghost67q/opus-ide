@@ -67,6 +67,9 @@ final class SandboxContextShared {
     android.content.ContentResolver contentResolver;
     // Tema e por contexto (themeRes/themeObject), nao compartilhado.
     String hostPackageName = "";
+    // Contexto terminal do unwrap (ver SandboxContext
+    // .getBaseContext): um por sessao.
+    SandboxContext terminalContext;
     // Receivers dinamicos do guest p/ broadcast local:
     // pares {receiver, IntentFilter}.
     final List<Object[]> localReceivers =
@@ -77,4 +80,7 @@ final class SandboxContextShared {
             new java.util.HashMap<String, Object>();
     final java.util.Map<String, Integer> protectionCache =
             new java.util.HashMap<String, Integer>();
+    // Registros de recurso simulado da sessao
+    // (localizacao): parados no teardown.
+    SandboxResourceAdapters.Session resourceSession;
 }

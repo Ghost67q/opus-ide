@@ -82,6 +82,31 @@ public final class BuildInstallBox {
         host.installBox.addView(UiLayout.spacer(host.activity, 4));
         host.installBox.addView(UiText.muted(host.activity, apk.getName() + " · "
                 + Models.humanSize(apk.length()) + "\n" + apk.getAbsolutePath()));
+        // Versao/data/hash e se e o codigo atual: prova
+        // calculada fora da UI (hash+fingerprint), linha
+        // entra quando pronta sem travar a aba.
+        final TextView proofView = UiText.caption(
+                host.activity, I18n.t("s_build_proof_checking"));
+        host.installBox.addView(UiLayout.spacer(host.activity, 4));
+        host.installBox.addView(proofView, UiLayout.matchWrap());
+        final Models.ProjectInfo proofProject = host.project;
+        final File proofApk = apk;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final org.json.JSONObject proof =
+                        com.opus.engine.build.ArtifactProof
+                                .describe(host.activity,
+                                        proofProject, proofApk);
+                host.activity.postUi(new Runnable() {
+                    @Override public void run() {
+                        if (proofView.getParent() == null) {
+                            return;
+                        }
+                        proofView.setText(proofLine(proof));
+                    }
+                });
+            }
+        }, "opus-artifact-proof").start();
         host.installBox.addView(UiLayout.spacer(host.activity, 12));
 
         String method = Prefs.installMethod(host.activity);
@@ -91,7 +116,13 @@ public final class BuildInstallBox {
                 ? I18n.t("s361")
                 : I18n.t("s362");
         Button install = UiButtons.primary(host.activity, primaryLabel, new View.OnClickListener() {
-            @Override public void onClick(View v) { host.activity.installActions.installApk(apk); }
+            @Override public void onClick(View v) {
+                confirmReleaseInstall(new Runnable() {
+                    @Override public void run() {
+                        host.activity.installActions.installApk(apk);
+                    }
+                });
+            }
         });
         host.installBox.addView(install, UiLayout.matchWrap());
         host.installBox.addView(UiLayout.spacer(host.activity, 10));
@@ -135,6 +166,100 @@ public final class BuildInstallBox {
         UiLayout.withMargins(host.activity, shareParams, 10, 0, 0, 0);
         row2.addView(share, shareParams);
         Widgets.addSpaced(host.activity, host.installBox, row2, 10);
+    }
+
+    /**
+     * Release com APK preview system instalado: pergunta
+     * se apaga o preview antes de instalar o final (sem
+     * estrutura de hot reload). Debug nao pergunta.
+     */
+    void confirmReleaseInstall(final Runnable install) {
+        if (host.project == null
+                || host.project.config.isDebug()) {
+            install.run();
+            return;
+        }
+        final com.opus.engine.systempreview
+                .SystemPreviewInfo info;
+        try {
+            info = com.opus.engine.systempreview
+                    .SystemPreviewInfo.read(host.project);
+        } catch (Exception e) {
+            install.run();
+            return;
+        }
+        if (!info.installed(host.activity)) {
+            install.run();
+            return;
+        }
+        Dialogs.decision(host.activity,
+                I18n.t("s_preview_system_delete_title"),
+                UiText.muted(host.activity,
+                        I18n.t("s_preview_system_delete_sub")
+                                + info.previewPackage),
+                I18n.t("s_preview_system_delete_yes"),
+                I18n.t("s_preview_system_delete_no"),
+                new Runnable() {
+                    @Override public void run() {
+                        android.content.Intent delete =
+                                new android.content.Intent(
+                                        android.content.Intent
+                                                .ACTION_DELETE,
+                                        android.net.Uri.parse(
+                                                "package:"
+                                                + info.previewPackage));
+                        host.activity.startActivity(delete);
+                        install.run();
+                    }
+                },
+                new Runnable() {
+                    @Override public void run() {
+                        install.run();
+                    }
+                });
+    }
+
+    /** Versao do APK + data + hash curto + atual/defasado. */
+    static String proofLine(org.json.JSONObject proof) {
+        if (proof == null) return "";
+        StringBuilder sb = new StringBuilder();
+        String version = proof.optString("versionName", "");
+        if (!version.isEmpty()) {
+            sb.append(version).append(" (")
+                    .append(proof.optInt("versionCode", 0))
+                    .append(") · ");
+        }
+        long builtAt = proof.optLong("builtAt", 0);
+        if (builtAt > 0) {
+            sb.append(new java.text.SimpleDateFormat(
+                    "dd/MM HH:mm:ss", Locale.US)
+                    .format(new java.util.Date(builtAt)));
+        }
+        String sha = proof.optString("sha256", "");
+        if (sha.length() >= 12) {
+            sb.append(" · sha256 ")
+                    .append(sha.substring(0, 12));
+        }
+        String freshness = proof.optString("freshness", "");
+        sb.append("\n").append(
+                "current".equals(freshness)
+                        ? I18n.t("s_build_current")
+                        : "stale".equals(freshness)
+                                ? I18n.t("s_build_stale")
+                                : I18n.t("s_build_unknown"));
+        if ("stale".equals(freshness)) {
+            String newest = proof.optString(
+                    "sourceNewestPath", "");
+            if (!newest.isEmpty()) {
+                sb.append(" · ").append(newest);
+            }
+        }
+        if (proof.optBoolean("sourceChangedDuringBuild",
+                false)) {
+            sb.append("\n").append(
+                    I18n.t("s_build_changed_during"));
+        }
+        return sb.toString();
     }
 
     /** Explicação simples do erro de build, para usuário leigo. */

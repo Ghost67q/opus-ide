@@ -88,6 +88,46 @@ public final class BuildCache {
      * conteudo: bibliotecas e arvores grandes nao sao
      * percorridas byte a byte a cada build.
      */
+    /**
+     * Hash de arvore por conteudo ate o teto por arquivo;
+     * acima do teto, tamanho+mtime (arquivo enorme nao e
+     * lido byte a byte a cada build). Codigo, recurso e
+     * config ficam sempre abaixo do teto: edicao de mesmo
+     * tamanho, com mtime igual ou preservado, muda a
+     * chave mesmo assim. Mtime+tamanho sozinhos deixavam
+     * build/preview reaproveitar artefato defasado.
+     */
+    public static String hashTreeLimited(File root,
+            long maxContentBytes) {
+        StringBuilder sb = new StringBuilder();
+        if (root != null && root.isDirectory()) {
+            List<File> files = Files.listRecursive(root, "");
+            java.util.Collections.sort(files);
+            for (File file : files) {
+                sb.append(ProjectManager.relativePath(
+                        root, file)).append(':');
+                if (file.length() <= maxContentBytes) {
+                    sb.append(hashFile(file));
+                } else {
+                    sb.append(file.length()).append(':')
+                            .append(file.lastModified());
+                }
+                sb.append('\n');
+            }
+        }
+        return sha256(sb.toString());
+    }
+
+    /** Identidade de um arquivo: conteudo ate o teto. */
+    public static String fileIdentity(File file,
+            long maxContentBytes) {
+        if (file == null || !file.isFile()) return "-";
+        if (file.length() <= maxContentBytes) {
+            return file.length() + ":" + hashFile(file);
+        }
+        return file.length() + ":" + file.lastModified();
+    }
+
     public static String stampFile(File file) {
         if (file == null) return "-";
         return file.getName() + ":" + file.length()

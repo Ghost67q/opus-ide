@@ -127,19 +127,51 @@ final class SandboxFilesTool {
                     .put("content", McpHistory.truncate(
                             out.toString(), 200000));
         }
-        // sandbox_files_delete
-        if (path.trim().isEmpty()
-                || target.getCanonicalPath().equals(
-                        areaRoot.getCanonicalPath())) {
-            throw new Exception("Refusing to delete the sandbox"
-                    + " area root; use sandbox_clear instead");
+        // sandbox_files_delete: path unico ou paths[],
+        // valida todos antes de apagar qualquer um.
+        List<String> paths = FileTools.pathList(args, path);
+        List<File> targets = new ArrayList<File>();
+        List<String> kept = new ArrayList<String>();
+        String root = areaRoot.getCanonicalPath();
+        for (String item : paths) {
+            File file = SandboxStorage.containedChild(
+                    areaRoot, item);
+            if (file == null) {
+                throw new Exception("Path escapes the sandbox"
+                        + " area, nothing deleted: " + item);
+            }
+            String canonical = file.getCanonicalPath();
+            if (canonical.equals(root)) {
+                throw new Exception("Refusing to delete the"
+                        + " sandbox area root; use"
+                        + " sandbox_clear instead: " + item);
+            }
+            if (!file.exists()) {
+                throw new Exception("Sandbox path not found,"
+                        + " nothing deleted: "
+                        + area + "/" + item);
+            }
+            boolean covered = false;
+            for (File parent : targets) {
+                if (canonical.startsWith(
+                        parent.getCanonicalPath()
+                                + File.separator)) {
+                    covered = true;
+                    break;
+                }
+            }
+            if (!covered) {
+                targets.add(file);
+                kept.add(item);
+            }
         }
-        if (!target.exists()) {
-            throw new Exception("Sandbox path not found: "
-                    + area + "/" + path);
+        JSONArray deleted = new JSONArray();
+        for (int i = 0; i < targets.size(); i++) {
+            Files.deleteRecursive(targets.get(i));
+            deleted.put(kept.get(i));
         }
-        Files.deleteRecursive(target);
-        return new JSONObject().put("deleted", path)
+        return new JSONObject().put("deleted", deleted)
+                .put("count", deleted.length())
                 .put("area", area)
                 .put("sandboxKey", key);
     }

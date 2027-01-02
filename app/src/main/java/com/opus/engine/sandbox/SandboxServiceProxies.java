@@ -221,6 +221,16 @@ final class SandboxServiceProxies {
                     "Landroid/os/IVibratorManager;",
                     "Landroid/location/LocationManager;",
                     "Landroid/location/ILocationManager;",
+                    "Landroid/hardware/camera2/CameraManager;",
+                    "Landroid/hardware/ICameraService;",
+                    "Landroid/bluetooth/BluetoothManager;",
+                    "Landroid/bluetooth/BluetoothAdapter;",
+                    "Landroid/bluetooth/IBluetooth;",
+                    "Landroid/bluetooth/IBluetoothManager;",
+                    "Landroid/media/AudioManager;",
+                    "Landroid/media/IAudioService;",
+                    "Landroid/hardware/SensorManager;",
+                    "Landroid/hardware/ISensorManager;",
                     "Landroid/content/pm/PackageInstaller;",
                     "Landroid/content/pm/IPackageInstaller;",
                     "Landroid/os/Looper;",
@@ -229,7 +239,13 @@ final class SandboxServiceProxies {
                             + "SyncResultReceiver;",
                     "Lcom/android/internal/os/"
                             + "IResultReceiver;",
-                    "Landroid/os/RemoteCallback;"});
+                    "Landroid/os/RemoteCallback;",
+                    "Landroid/view/Window;",
+                    "Landroid/view/InputQueue;",
+                    "Lcom/android/internal/policy/PhoneWindow;",
+                    "Landroid/webkit/WebView;",
+                    "Landroid/webkit/WebViewFactory;",
+                    "Landroid/content/ContextWrapper;"});
         } catch (Throwable ignored) {}
     }
 

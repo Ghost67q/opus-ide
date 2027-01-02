@@ -81,7 +81,8 @@ public final class Templates {
         }
         File app = new File(projectDir, "app");
         File main = new File(app, "src/main");
-        File javaDir = new File(main, "java");
+        String pkgPath = config.packageName.replace('.', '/');
+        File javaDir = new File(main, "java/" + pkgPath);
         File res = new File(main, "res");
         javaDir.mkdirs();
         new File(res, "values").mkdirs();

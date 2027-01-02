@@ -12,6 +12,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import com.opus.engine.CrashLogger;
 import com.opus.engine.InstallReceiver;
+import com.opus.engine.InstallFailure;
 import com.opus.engine.Installer;
 import com.opus.engine.Files;
 import com.opus.engine.Models;
@@ -41,6 +42,9 @@ import com.opus.ide.screens.settings.SettingsScreen;
 public final class InstallActions {
 
     public final MainActivity activity;
+    private boolean shizukuInFlight;
+    private File pendingSessionApk;
+    private long pendingSessionAt;
 
     public InstallActions(MainActivity activity) {
         this.activity = activity;
@@ -160,7 +164,8 @@ public final class InstallActions {
         try {
             return activity.getPackageManager().getPackageArchiveInfo(
                     apk.getAbsolutePath(),
-                    android.content.pm.PackageManager.GET_ACTIVITIES);
+                    android.content.pm.PackageManager.GET_ACTIVITIES
+                            | android.content.pm.PackageManager.GET_META_DATA);
         } catch (Throwable ignored) {
             return null;
         }
@@ -172,47 +177,169 @@ public final class InstallActions {
     }
 
     public void installApk(final File apk) {
-        if (apk == null || !apk.isFile()) {
-            activity.notice(I18n.t("s243"));
-            return;
-        }
+        if (!precheck(apk)) return;
         activity.lastInstallApk = apk;
         String method = Prefs.installMethod(activity);
-        boolean shizukuReady = ShizukuBridge.isBinderAlive()
-                && ShizukuBridge.hasPermission();
-        if (Prefs.METHOD_SHIZUKU.equals(method) && shizukuReady) {
-            installWithShizuku(apk, false);
-        } else if (Prefs.METHOD_AUTO.equals(method) && shizukuReady) {
-            installWithShizuku(apk, true);
-        } else if (Prefs.METHOD_SHIZUKU.equals(method)) {
-            Dialogs.confirm(activity, I18n.t("s244"),
-                    ShizukuBridge.statusText(activity)
-                            + I18n.t("s245"),
-                    I18n.t("s658"),
-                    new Runnable() {
-                        @Override public void run() { installWithSession(apk); }
-                    });
-        } else {
+        if (Prefs.METHOD_SESSION.equals(method)) {
             installWithSession(apk);
+            return;
+        }
+        boolean explicit = Prefs.METHOD_SHIZUKU.equals(method);
+        if (!ShizukuBridge.isBinderAlive()) {
+            if (explicit) {
+                Dialogs.confirm(activity, I18n.t("s244"),
+                        ShizukuBridge.statusText(activity)
+                                + I18n.t("s245"),
+                        I18n.t("s658"),
+                        new Runnable() {
+                            @Override public void run() {
+                                installWithSession(apk);
+                            }
+                        });
+            } else {
+                installWithSession(apk);
+            }
+            return;
+        }
+        if (ShizukuBridge.hasPermission()) {
+            installWithShizuku(apk, !explicit);
+            return;
+        }
+        // Shizuku rodando sem permissao: pede agora, em vez
+        // de cair calado ou ficar tentando. Negou, nativo.
+        activity.notice(I18n.t("s_install_shizuku_permission"));
+        ShizukuBridge.requestPermission(activity,
+                new ShizukuBridge.PermissionCallback() {
+                    @Override public void onResult(boolean granted) {
+                        activity.postUi(new Runnable() {
+                            @Override public void run() {
+                                if (granted) {
+                                    installWithShizuku(
+                                            apk, !explicit);
+                                } else {
+                                    activity.notice(I18n.t(
+                                            "s_install_shizuku_denied"));
+                                    installWithSession(apk);
+                                }
+                            }
+                        });
+                    }
+                });
+    }
+
+    /**
+     * Situacao que nenhum instalador resolve: avisa a causa
+     * exata antes de tentar, sem loop e sem falso sucesso.
+     */
+    boolean precheck(File apk) {
+        if (apk == null || !apk.isFile() || apk.length() == 0) {
+            activity.notice(I18n.t("s243"));
+            return false;
+        }
+        android.content.pm.PackageInfo archive = archiveInfo(apk);
+        if (archive == null || archive.packageName == null) {
+            activity.notice(I18n.t("s_install_invalid_apk"));
+            return false;
+        }
+        if (archive.splitNames != null
+                && archive.splitNames.length > 0) {
+            activity.notice(I18n.t("s_install_split_missing"));
+            return false;
+        }
+        if (archive.applicationInfo != null
+                && archive.applicationInfo.minSdkVersion
+                        > android.os.Build.VERSION.SDK_INT) {
+            activity.notice(I18n.t("s_install_sdk_newer"));
+            return false;
+        }
+        if (!abiCompatible(apk)) {
+            activity.notice(I18n.t("s_install_abi_mismatch"));
+            return false;
+        }
+        try {
+            long free = new android.os.StatFs(
+                    activity.getFilesDir().getAbsolutePath())
+                    .getAvailableBytes();
+            if (free < apk.length()) {
+                activity.notice(I18n.t("s_install_no_storage"));
+                return false;
+            }
+        } catch (Throwable ignored) {}
+        return true;
+    }
+
+    private boolean abiCompatible(File apk) {
+        boolean hasNative = false;
+        java.util.zip.ZipFile zip = null;
+        try {
+            zip = new java.util.zip.ZipFile(apk);
+            java.util.Enumeration<? extends java.util.zip.ZipEntry>
+                    entries = zip.entries();
+            while (entries.hasMoreElements()) {
+                String name = entries.nextElement().getName();
+                if (!name.startsWith("lib/")
+                        || !name.endsWith(".so")) continue;
+                hasNative = true;
+                String abi = name.substring(4,
+                        name.indexOf('/', 4));
+                for (String supported
+                        : android.os.Build.SUPPORTED_ABIS) {
+                    if (supported.equals(abi)) return true;
+                }
+            }
+        } catch (Throwable ignored) {
+            return true;
+        } finally {
+            if (zip != null) {
+                try { zip.close(); } catch (Throwable ignored) {}
+            }
+        }
+        return !hasNative;
+    }
+
+    /** Sucesso so com a versao do APK presente no aparelho. */
+    boolean verifyInstalled(File apk) {
+        android.content.pm.PackageInfo archive = archiveInfo(apk);
+        if (archive == null || archive.packageName == null) {
+            return false;
+        }
+        try {
+            android.content.pm.PackageInfo installed = activity
+                    .getPackageManager().getPackageInfo(
+                            archive.packageName, 0);
+            long want = android.os.Build.VERSION.SDK_INT >= 28
+                    ? archive.getLongVersionCode()
+                    : archive.versionCode;
+            long got = android.os.Build.VERSION.SDK_INT >= 28
+                    ? installed.getLongVersionCode()
+                    : installed.versionCode;
+            return want == got;
+        } catch (Throwable t) {
+            return false;
         }
     }
 
-    public void installWithShizuku(final File apk, final boolean fallbackToSession) {
-        if (apk == null || !apk.isFile()) {
-            activity.notice(I18n.t("s243"));
+    public void installWithShizuku(final File apk,
+            final boolean fallbackToSession) {
+        if (!precheck(apk)) return;
+        if (shizukuInFlight) {
+            activity.notice(I18n.t("s_install_in_progress"));
             return;
         }
+        shizukuInFlight = true;
         activity.lastInstallApk = apk;
         activity.notice(I18n.t("s_ui_installing_via_shizuku"));
-        // O APK gerado fica na pasta privada do app, que o shell do
-        // Shizuku não lê. Copia para uma pasta legível antes do pm install.
         activity.runAsync(new Runnable() {
             @Override public void run() {
                 File staged = apk;
                 try {
-                    String privatePath = activity.getFilesDir().getCanonicalPath();
-                    if (apk.getCanonicalPath().startsWith(privatePath)) {
-                        File dir = new File(activity.getExternalFilesDir(null), "install");
+                    String privatePath = activity.getFilesDir()
+                            .getCanonicalPath();
+                    if (apk.getCanonicalPath()
+                            .startsWith(privatePath)) {
+                        File dir = new File(activity
+                                .getExternalFilesDir(null),
+                                "install");
                         if (!dir.exists()) dir.mkdirs();
                         staged = new File(dir, apk.getName());
                         Files.copy(apk, staged);
@@ -221,7 +348,8 @@ public final class InstallActions {
                 final File installFile = staged;
                 activity.postUi(new Runnable() {
                     @Override public void run() {
-                        installWithShizukuFile(installFile, fallbackToSession);
+                        installWithShizukuFile(
+                                installFile, fallbackToSession);
                     }
                 });
             }
@@ -229,43 +357,98 @@ public final class InstallActions {
     }
 
     void installWithShizukuFile(final File apk,
-                                        final boolean fallbackToSession) {
-        ShizukuBridge.installSilently(activity, apk.getAbsolutePath(),
+            final boolean fallbackToSession) {
+        ShizukuBridge.installSilently(activity,
+                apk.getAbsolutePath(),
                 new ShizukuBridge.InstallCallback() {
                     @Override
-                    public void onResult(final boolean ok, final String message) {
+                    public void onResult(final boolean ok,
+                            final String message) {
                         activity.postUi(new Runnable() {
                             @Override public void run() {
-                                if (ok) {
-                                    activity.notice(I18n.t("s_ui_installed_via_shizuku"));
+                                shizukuInFlight = false;
+                                if (ok && verifyInstalled(apk)) {
+                                    activity.notice(I18n.t(
+                                            "s_ui_installed_via_shizuku"));
                                     launchInstalledAppIfEnabled();
-                                } else if (fallbackToSession) {
-                                    activity.notice(I18n.t("s659"));
-                                    installWithSession(apk);
-                                } else {
-                                    Dialogs.confirm(activity,
-                                            I18n.t("s_ui_shizuku_failed"), message
-                                                    + I18n.t("s660"),
-                                            I18n.t("s658"),
-                                            new Runnable() {
-                                                @Override public void run() {
-                                                    installWithSession(apk);
-                                                }
-                                            });
+                                    return;
                                 }
+                                String detail = ok
+                                        ? I18n.t("s_install_not_verified")
+                                        : message;
+                                InstallFailure.Kind kind =
+                                        InstallFailure.classify(detail);
+                                // Erro do canal: nativo direto,
+                                // sem dialog e sem repetir Shizuku.
+                                if (InstallFailure
+                                        .fallbackUseful(kind)) {
+                                    activity.notice(I18n.t("s659")
+                                            + " (" + kind.name() + ")");
+                                    installWithSession(apk);
+                                    return;
+                                }
+                                // Erro do pacote: nativo repete
+                                // igual, entao causa + proximo
+                                // passo, com nativo opcional.
+                                Dialogs.confirm(activity,
+                                        I18n.t("s_ui_shizuku_failed"),
+                                        detail + "\n\n"
+                                                + nextStep(kind)
+                                                + I18n.t("s660"),
+                                        I18n.t("s658"),
+                                        new Runnable() {
+                                            @Override public void run() {
+                                                installWithSession(apk);
+                                            }
+                                        });
                             }
                         });
                     }
                 });
     }
 
-    public void installWithSession(final File apk) {
-        if (apk == null || !apk.isFile()) {
-            activity.notice(I18n.t("s243"));
+    private String nextStep(InstallFailure.Kind kind) {
+        switch (kind) {
+            case SIGNATURE:
+                return I18n.t("s_install_next_signature");
+            case DOWNGRADE:
+                return I18n.t("s_install_next_downgrade");
+            case CONFLICT:
+                return I18n.t("s_install_next_conflict");
+            case INCOMPATIBLE:
+                return I18n.t("s_install_next_incompatible");
+            case STORAGE:
+                return I18n.t("s_install_next_storage");
+            case INVALID_APK:
+                return I18n.t("s_install_next_invalid");
+            case BLOCKED:
+            case CANCELLED:
+                return I18n.t("s_install_next_blocked");
+            default:
+                return I18n.t("s_install_next_unknown");
+        }
+    }
+
+    /** Voltou das configuracoes: retoma a instalacao pedida. */
+    public void resumePendingInstall() {
+        if (pendingSessionApk == null) return;
+        if (System.currentTimeMillis() - pendingSessionAt
+                > 10 * 60 * 1000L) {
+            pendingSessionApk = null;
             return;
         }
+        if (!Installer.canRequestInstalls(activity)) return;
+        File apk = pendingSessionApk;
+        pendingSessionApk = null;
+        installWithSession(apk);
+    }
+
+    public void installWithSession(final File apk) {
+        if (!precheck(apk)) return;
         activity.lastInstallApk = apk;
         if (!Installer.canRequestInstalls(activity)) {
+            pendingSessionApk = apk;
+            pendingSessionAt = System.currentTimeMillis();
             Dialogs.confirm(activity, I18n.t("s246"),
                     I18n.t("s247")
                             + I18n.t("s248"),

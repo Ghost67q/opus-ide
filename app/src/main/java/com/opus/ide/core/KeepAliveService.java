@@ -47,6 +47,13 @@ public final class KeepAliveService extends Service {
 
     /** Fechou nesta sessão: onResume não ressuscita. */
     private static volatile boolean userStopped;
+    /** Serviço de pé: só então a notificação é atualizável
+     *  sem startForegroundService (restrito em background). */
+    private static volatile boolean running;
+    /** O que a IA está fazendo agora (MCP), ou vazio. */
+    private static String mcpClient = "";
+    private static String mcpTool = "";
+    private static int mcpRunning;
 
     // Sem construtor explícito: o Android instancia
     // Service por reflexão (construtor público vazio).
@@ -83,6 +90,44 @@ public final class KeepAliveService extends Service {
         try {
             ctx.stopService(new Intent(ctx, KeepAliveService.class));
         } catch (Throwable ignored) {}
+    }
+
+    /**
+     * IA chamando tool: a mesma notificação de sessão passa
+     * a mostrar cliente + tool, atualizada no lugar (sem
+     * notificação nova). Terminou tudo, volta ao texto
+     * normal. Sem serviço de pé, nada é ressuscitado.
+     */
+    public static void setMcpActivity(Context ctx, String client,
+                                      String tool,
+                                      boolean active) {
+        synchronized (KeepAliveService.class) {
+            if (active) {
+                mcpRunning++;
+                mcpClient = client == null ? "" : client;
+                mcpTool = tool == null ? "" : tool;
+            } else {
+                mcpRunning = Math.max(0, mcpRunning - 1);
+                if (mcpRunning == 0) {
+                    mcpClient = "";
+                    mcpTool = "";
+                }
+            }
+        }
+        refresh(ctx);
+    }
+
+    /** Reposta a notificação no idioma/estado atuais. */
+    public static void refresh(Context ctx) {
+        if (ctx == null || !running) return;
+        // Canal recriado com o mesmo id atualiza o nome.
+        KeepAliveService probe = new KeepAliveService();
+        probe.attachBaseContext(ctx.getApplicationContext());
+        probe.ensureChannel();
+        NotificationManager nm = probe.manager();
+        if (nm != null) {
+            nm.notify(ID_SESSION, probe.sessionNotification());
+        }
     }
 
     private static void start(Context ctx) {
@@ -125,6 +170,7 @@ public final class KeepAliveService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
+        running = true;
         // Foreground já na entrada: startForegroundService
         // exige a notificação em poucos segundos.
         startForegroundWith();
@@ -145,6 +191,7 @@ public final class KeepAliveService extends Service {
 
     @Override
     public void onDestroy() {
+        running = false;
         stopForegroundCompat();
         super.onDestroy();
     }
@@ -205,9 +252,17 @@ public final class KeepAliveService extends Service {
         Notification.Builder builder = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(this, CHANNEL)
                 : new Notification.Builder(this);
+        String text = I18n.t("s_keepalive_text");
+        synchronized (KeepAliveService.class) {
+            if (mcpRunning > 0 && !mcpTool.isEmpty()) {
+                text = I18n.t("s_mcp_activity_text")
+                        .replace("%1$s", mcpClient)
+                        .replace("%2$s", mcpTool);
+            }
+        }
         builder.setSmallIcon(smallIcon())
                 .setContentTitle("Opus IDE")
-                .setContentText(I18n.t("s_keepalive_text"))
+                .setContentText(text)
                 .setCategory(Notification.CATEGORY_SERVICE)
                 .setVisibility(Notification.VISIBILITY_SECRET)
                 .setOngoing(true)

@@ -118,6 +118,26 @@ final class IsolatedPreviewEvents {
                 }
                 break;
             }
+            case PreviewProtocol.MSG_RESOURCE_GRANTED: {
+                // Consentimento dado no dialog do
+                // :preview: persiste so os granted, sem
+                // sobrescrever enabled/simulated mexidos
+                // na IDE depois do launch.
+                String key = data.getString(
+                        PreviewProtocol.KEY_PROJECT_KEY);
+                String resources = data.getString(
+                        PreviewProtocol.KEY_RESOURCES);
+                if (key != null && !key.isEmpty()
+                        && resources != null
+                        && owner.activity != null) {
+                    new com.opus.engine.sandbox
+                            .SandboxPermissions(
+                                    owner.activity, key)
+                            .applyResourceGrantedSnapshot(
+                                    resources);
+                }
+                break;
+            }
             case PreviewProtocol.MSG_STACK_CHANGED:
                 applyStatus(data);
                 owner.listener.onStackChanged();
@@ -229,6 +249,24 @@ final class IsolatedPreviewEvents {
         // recebido, e morte real e reporta como sempre.
         if (owner.launching && !owner.signalReceived
                 && owner.maybeRetryConnection()) {
+            return;
+        }
+        if (owner.stopRequested) {
+            // Morte durante a parada pedida: fim manual
+            // confirmado pela morte do processo, sem
+            // card/dialogo de caixa-preta.
+            owner.main.removeCallbacks(
+                    owner.launchWatchdog);
+            owner.launching = false;
+            owner.running = false;
+            owner.foreground = false;
+            owner.pendingLaunch = null;
+            owner.endReceived = true;
+            unbindQuietly();
+            owner.listener.onFinished(
+                    owner.stopReason == null
+                            ? "sessao encerrada"
+                            : owner.stopReason, false);
             return;
         }
         owner.deathReported = true;

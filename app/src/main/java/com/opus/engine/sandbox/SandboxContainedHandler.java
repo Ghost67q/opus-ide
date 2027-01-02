@@ -207,6 +207,7 @@ final class SandboxContainedHandler
                         .equals(service)
                 || Context.ACTIVITY_SERVICE.equals(service)
                 || Context.LOCATION_SERVICE.equals(service)
+                || Context.AUDIO_SERVICE.equals(service)
                 || Context.VIBRATOR_SERVICE.equals(service)
                 || "vibrator_manager".equals(service);
     }
@@ -298,6 +299,21 @@ final class SandboxContainedHandler
         }
         if (Context.LOCATION_SERVICE.equals(service)) {
             return handleLocation(name, method, args);
+        }
+        if ("bluetooth".equals(service)) {
+            return SandboxResourceAdapters
+                    .handleBluetooth(ctx, name, method,
+                            args);
+        }
+        if (Context.SENSOR_SERVICE.equals(service)) {
+            return handleSensor(name, method, args);
+        }
+        if (Context.AUDIO_SERVICE.equals(service)) {
+            return handleAudio(name, method, args);
+        }
+        if (Context.VIBRATOR_SERVICE.equals(service)
+                || "vibrator_manager".equals(service)) {
+            return handleVibration(name, method, args);
         }
         if ("connectivity".equals(service)
                 || "wifi".equals(service)) {
@@ -505,6 +521,12 @@ final class SandboxContainedHandler
             return SandboxContext.NOT_HANDLED;
         }
         if (name.startsWith("cancel")) return SandboxContext.NOT_HANDLED;
+        // IVibrator real embrulhado pelo invoke():
+        // vibrate/hasVibrator caem neste handler.
+        if ("getVibrator".equals(name)
+                || "getDefaultVibrator".equals(name)) {
+            return SandboxContext.NOT_HANDLED;
+        }
         ctx.logContainedOnce("env-toggle|vibration",
                 "Vibracao desligada no Ambiente virtual: "
                         + name + " nao age (hasVibrator "

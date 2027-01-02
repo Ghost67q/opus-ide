@@ -16,7 +16,10 @@ import com.opus.ui.theme.Theme;
 /**
  * Menu de opcoes ancorado no botao que abriu (tres
  * pontinhos): popup leve no visual da IDE, alinhado a
- * direita do anchor, sem sheet subindo da tela.
+ * direita do anchor, sem sheet subindo da tela. Abre
+ * abaixo do anchor por padrao; anchor no fim da tela
+ * (botao flutuante) pede ABOVE e o menu abre acima
+ * dele, sempre dentro da janela.
  */
 public final class AnchoredMenu {
 
@@ -33,10 +36,18 @@ public final class AnchoredMenu {
         }
     }
 
+    /** Lado do anchor em que o menu abre. */
+    public enum Placement { BELOW, ABOVE }
+
     private AnchoredMenu() {}
 
     public static PopupWindow show(final View anchor,
             Item... items) {
+        return show(anchor, Placement.BELOW, items);
+    }
+
+    public static PopupWindow show(final View anchor,
+            Placement placement, Item... items) {
         final Context ctx = anchor.getContext();
         LinearLayout column = UiLayout.column(ctx);
         UiStyle.tagBackground(column, Theme.ROLE_SURFACE_2,
@@ -85,9 +96,34 @@ public final class AnchoredMenu {
                         View.MeasureSpec.UNSPECIFIED),
                 View.MeasureSpec.makeMeasureSpec(0,
                         View.MeasureSpec.UNSPECIFIED));
-        int xOff = anchor.getWidth()
-                - column.getMeasuredWidth();
-        popup.showAsDropDown(anchor, xOff, Theme.dp(ctx, 4));
+        int gap = Theme.dp(ctx, 4);
+        int popupWidth = column.getMeasuredWidth();
+        int popupHeight = column.getMeasuredHeight();
+        // showAsDropDown mede xOff da esquerda do anchor e
+        // yOff de baixo dele: acima e subir a altura do
+        // anchor, a do menu e o respiro.
+        int xOff = anchor.getWidth() - popupWidth;
+        int yOff = placement == Placement.ABOVE
+                ? -(anchor.getHeight() + popupHeight + gap)
+                : gap;
+        // Trava dentro da janela nos dois eixos, sem
+        // sair da tela mesmo com anchor na borda.
+        View root = anchor.getRootView();
+        int windowWidth = root == null ? 0 : root.getWidth();
+        int windowHeight = root == null ? 0 : root.getHeight();
+        if (windowWidth > 0 && windowHeight > 0) {
+            int[] loc = new int[2];
+            anchor.getLocationInWindow(loc);
+            int left = loc[0] + xOff;
+            int clampedLeft = Math.max(0, Math.min(left,
+                    windowWidth - popupWidth));
+            xOff += clampedLeft - left;
+            int top = loc[1] + anchor.getHeight() + yOff;
+            int clampedTop = Math.max(0, Math.min(top,
+                    windowHeight - popupHeight));
+            yOff += clampedTop - top;
+        }
+        popup.showAsDropDown(anchor, xOff, yOff);
         return popup;
     }
 }

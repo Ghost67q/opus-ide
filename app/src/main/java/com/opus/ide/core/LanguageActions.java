@@ -51,6 +51,9 @@ public final class LanguageActions {
     public void setLanguage(String code) {
         Prefs.setLanguage(activity, code);
         com.opus.ui.core.I18n.load(activity, code);
+        // Notificações seguem o idioma na hora.
+        KeepAliveService.refresh(activity);
+        McpNotifications.refreshLanguage(activity);
         String screen = activity.currentScreen;
         activity.content.removeAllViews();
         activity.screenThemeVersions.clear();

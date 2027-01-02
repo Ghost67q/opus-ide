@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetAddress;
+import java.net.BindException;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -68,6 +69,11 @@ public final class McpServer {
     volatile long lastAcceptAt;
     private int generation;
     volatile boolean running;
+    // Porta real do bind (pode diferir da configurada quando
+    // outro servidor local ja tomou a configurada: ver
+    // startLocked). 0 = nao esta escutando.
+    volatile int boundPort;
+    volatile long acceptErrorSince;
     public long startedAt;
     public String lastError = "";
 
@@ -102,11 +108,30 @@ public final class McpServer {
             stopLocked();
         }
         ServerSocket socket;
+        String fallbackNote = "";
         try {
-            socket = new ServerSocket();
-            socket.setReuseAddress(true);
-            socket.bind(new InetSocketAddress(
-                    InetAddress.getByName("127.0.0.1"), manager.port()), 50);
+            socket = bindLocal(manager.port());
+        } catch (BindException taken) {
+            // Outro servidor local (app do preview, console,
+            // outro processo) ja esta na porta configurada.
+            // Nao derruba o outro nem fica sem MCP: escuta numa
+            // porta livre e o tunel/UI usam a porta real
+            // (boundPort). Fica nela ate restart, sem brigar
+            // pela configurada a cada ciclo do watchdog.
+            try {
+                socket = bindLocal(0);
+                fallbackNote = "Porta " + manager.port()
+                        + " ocupada por outro servidor local; MCP em "
+                        + socket.getLocalPort() + ".";
+                manager.history.log("server",
+                        "MCP configured port busy; listening on "
+                                + socket.getLocalPort());
+            } catch (Throwable t) {
+                lastError = "Não consegui abrir a porta " + manager.port()
+                        + ": " + t.getMessage();
+                manager.notifyChanged();
+                return lastError;
+            }
         } catch (Throwable t) {
             lastError = "Não consegui abrir a porta " + manager.port()
                     + ": " + t.getMessage();
@@ -114,13 +139,15 @@ public final class McpServer {
             return lastError;
         }
         serverSocket = socket;
+        boundPort = socket.getLocalPort();
+        acceptErrorSince = 0;
         pool = newPool();
         final int gen = ++generation;
         final ServerSocket listenSocket = socket;
         final ExecutorService listenPool = pool;
         running = true;
         startedAt = System.currentTimeMillis();
-        lastError = "";
+        lastError = fallbackNote;
         manager.state.put("enabled", true);
         Thread thread = new Thread(new Runnable() {
             @Override public void run() {
@@ -137,6 +164,26 @@ public final class McpServer {
         return "Servidor MCP rodando em " + manager.address();
     }
 
+    /** Bind só em 127.0.0.1; porta 0 = livre escolhida pelo sistema. */
+    private static ServerSocket bindLocal(int port) throws IOException {
+        ServerSocket socket = new ServerSocket();
+        try {
+            socket.setReuseAddress(true);
+            socket.bind(new InetSocketAddress(
+                    InetAddress.getByName("127.0.0.1"), port), 50);
+            return socket;
+        } catch (IOException e) {
+            try { socket.close(); } catch (Throwable ignored) {}
+            throw e;
+        }
+    }
+
+    /** Porta real escutando, ou 0 parado. */
+    public int boundPort() {
+        return running && serverSocket != null
+                && !serverSocket.isClosed() ? boundPort : 0;
+    }
+
     private String stopLocked() {
         boolean wasRunning = running;
         running = false;
@@ -146,6 +193,8 @@ public final class McpServer {
             if (serverSocket != null) serverSocket.close();
         } catch (Throwable ignored) {}
         serverSocket = null;
+        boundPort = 0;
+        acceptErrorSince = 0;
         acceptThread = null;
         for (Socket socket : activeSockets) {
             try { socket.close(); } catch (Throwable ignored) {}
@@ -195,6 +244,14 @@ public final class McpServer {
         }
         Thread thread = acceptThread;
         if (thread == null) return false;
+        // Accept falhando sem parar (ex.: sem file descriptors
+        // com preview/console abertos) e thread viva mas
+        // ninguem atendendo: nao e saudavel, watchdog reinicia.
+        long errorSince = acceptErrorSince;
+        if (errorSince != 0
+                && System.currentTimeMillis() - errorSince > 30000) {
+            return false;
+        }
         // Janela curta entre running=true e a thread nascer.
         return thread.isAlive()
                 || System.currentTimeMillis() - startedAt < 2000;
@@ -209,6 +266,7 @@ public final class McpServer {
             try {
                 socket = listenSocket.accept();
                 lastAcceptAt = System.currentTimeMillis();
+                acceptErrorSince = 0;
                 backoffMs = 100;
                 errorLogged = false;
             } catch (Throwable t) {
@@ -217,6 +275,9 @@ public final class McpServer {
                     return;
                 }
                 lastError = String.valueOf(t.getMessage());
+                if (acceptErrorSince == 0) {
+                    acceptErrorSince = System.currentTimeMillis();
+                }
                 if (!errorLogged) {
                     errorLogged = true;
                     manager.history.log("server",

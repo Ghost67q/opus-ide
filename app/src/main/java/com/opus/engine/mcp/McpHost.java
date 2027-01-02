@@ -18,6 +18,15 @@ public interface McpHost {
     /** Open a project in the UI. */
     public void openProject(String projectPath);
 
+    /**
+     * An MCP build is starting: bring the project Build
+     * tab to the front so the user watches the same live
+     * state/log the tool reports, as if they had tapped
+     * Build themselves.
+     */
+    public void showBuild(String projectPath, String client,
+                          String tool, String variant);
+
     /** Show the create-project assistant/dialog prefilled. */
     public void showCreateProject(JSONObject config, String clientName);
 
@@ -38,6 +47,30 @@ public interface McpHost {
 
     /** Discreet user notice. */
     public void notifyUser(String message);
+
+    /**
+     * A tool call started/finished: the session notification
+     * shows what the AI is doing, updated in place.
+     */
+    public void mcpActivity(String client, String tool,
+                            boolean running);
+
+    /**
+     * Post a user notification on behalf of the AI
+     * (notify_user tool). Returns posted, coalesced,
+     * rate_limited or notifications_off.
+     */
+    public String postUserNotification(String client,
+                                       String title,
+                                       String message);
+
+    /** A pending confirmation was decided (dialog,
+     *  notification action or expiry): clean up UI. */
+    public void confirmationDecided(String confirmationId);
+
+    /** IDE returned to foreground: show dialogs for
+     *  confirmations still pending. */
+    public void onIdeForeground();
 
     /**
      * Run here: build Debug and run in the sandbox preview.
@@ -87,6 +120,16 @@ public interface McpHost {
 
     /** Simulate a crash of the app running in the preview. */
     public void simulateCrash();
+
+    /**
+     * Apply the internet guard live to the running preview
+     * (embedded runner or isolated process), no restart.
+     * Returns {applied, mode, internet}.
+     */
+    public JSONObject previewSetInternetLive(boolean allowed);
+
+    /** Stop and relaunch the preview. Returns launch state. */
+    public JSONObject previewRestart();
 
     /** Current IDE theme: mode, dark, accent (#RRGGBB), scale. */
     public JSONObject ideTheme();

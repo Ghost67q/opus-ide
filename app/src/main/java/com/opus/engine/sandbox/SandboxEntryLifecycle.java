@@ -214,6 +214,10 @@ final class SandboxEntryLifecycle {
         Window window = activity.getWindow();
         entry.decor = window == null ? null
                 : window.getDecorView();
+        // Janela que tomou a superficie dela
+        // (NativeActivity/nativo): sem ponte o callback
+        // nunca chega e a tela fica no fundo do tema.
+        SandboxWindowSurface.attachIfNeeded(stack.r, entry);
         if (previous != null && previous != entry
                 && previous.started) {
             stopEntry(previous);
@@ -316,6 +320,10 @@ final class SandboxEntryLifecycle {
                     stopEntry(entry);
                 }
                 entry.started = false;
+            }
+            if (entry.windowSurface != null) {
+                entry.windowSurface.destroy();
+                entry.windowSurface = null;
             }
             stack.r.dispatchAppCallback("dispatchActivityPreDestroyed",
                     entry.activity, null);

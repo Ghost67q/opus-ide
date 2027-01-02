@@ -123,56 +123,16 @@ final class ContainedIdentityServices {
                 || "sendExtraCommand".equals(name);
     }
 
-    /** Localizacao pelo toggle, como Android real:
-     *  sem permissao, metodo que revela posicao lanca
-     *  SecurityException (nao devolve null); so coarse,
-     *  ultima posicao sai borrada e updates nao
-     *  entregam posicao fina; fine concedido delega e
-     *  a parede do sistema (IDE sem localizacao real)
-     *  vira resposta vazia logada em delegate(). */
+    /** Localizacao pelo estado do recurso: adapter
+     *  decide contido/simulado/real-bloqueado neste
+     *  nivel (binder ILocationManager do clone).
+     *  Real nao passa aqui: manager real entregue
+     *  direto em SandboxContextServices. */
     Object handleLocation(String name,
             java.lang.reflect.Method method,
             Object[] args) {
-        if (!isLocationReveal(name)) {
-            return SandboxContext.NOT_HANDLED;
-        }
-        boolean fine = h.ctx.checkSelfPermission(
-                "android.permission"
-                        + ".ACCESS_FINE_LOCATION")
-                == PackageManager.PERMISSION_GRANTED;
-        boolean coarse = h.ctx.checkSelfPermission(
-                "android.permission"
-                        + ".ACCESS_COARSE_LOCATION")
-                == PackageManager.PERMISSION_GRANTED;
-        if (!fine && !coarse) {
-            h.ctx.logContainedOnce("location-toggle",
-                    EngineTexts.t("s_tx_eng_112", "Localizacao negada pelo toggle: {0}", name));
-            throw new SecurityException(
-                    "Permission Denial: " + name
-                            + " requires "
-                            + "ACCESS_FINE_LOCATION or "
-                            + "ACCESS_COARSE_LOCATION");
-        }
-        if (!fine) {
-            if (name.contains("LastLocation")
-                    || name.contains(
-                            "LastKnownLocation")) {
-                try {
-                    Object result =
-                            h.delegate(method, args);
-                    return fuzzLocation(result);
-                } catch (Throwable e) {
-                    return null;
-                }
-            }
-            h.ctx.logContainedOnce("location-coarse",
-                    "Location so coarse no preview: "
-                            + name
-                            + " sem entrega fina "
-                            + "(ultima posicao borrada)");
-            return h.defaultValue(method.getReturnType());
-        }
-        return SandboxContext.NOT_HANDLED;
+        return SandboxResourceAdapters.handleLocation(
+                h.ctx, name, method, args);
     }
 
     Object fuzzLocation(Object result) {
@@ -330,6 +290,18 @@ final class ContainedIdentityServices {
             }
         }
         if (name.contains("shouldShowRequest")) {
+            // Mesmo sinal do PackageManager do guest:
+            // negacao no preview nunca e permanente,
+            // senao o guest manda pra configuracoes.
+            for (Object arg : args) {
+                if (arg instanceof String
+                        && ((String) arg).contains(
+                                ".permission.")) {
+                    return h.ctx.permissions
+                            .shouldShowRationale(
+                                    (String) arg);
+                }
+            }
             return false;
         }
         if (name.startsWith("grant")

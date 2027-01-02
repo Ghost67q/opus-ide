@@ -38,11 +38,6 @@ public final class SyntaxAnalyzeManager extends
         }
     }
 
-    /** Tokenizador pronto (linguagem registrada por plugin). */
-    public SyntaxAnalyzeManager(LineTokenizer tokenizer) {
-        this.tokenizer = tokenizer;
-    }
-
     @Override
     public SyntaxState getInitialState() {
         return SyntaxState.INITIAL;

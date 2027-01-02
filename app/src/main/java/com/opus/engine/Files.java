@@ -71,6 +71,12 @@ public final class Files {
     }
 
     public static void copy(File from, File to) throws IOException {
+        // Origem = destino truncava o arquivo (projeto
+        // chamado "app": app.apk copiado pra app.apk).
+        if (from.getCanonicalPath()
+                .equals(to.getCanonicalPath())) {
+            return;
+        }
         File parent = to.getParentFile();
         if (parent != null && !parent.exists()) parent.mkdirs();
         InputStream in = new FileInputStream(from);

@@ -59,6 +59,9 @@ final class SandboxEntry {
     int requestedOrientation =
             ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
     View decor;
+    /** Ponte takeSurface/takeInputQueue da janela
+     *  (NativeActivity/nativo), null sem pedido. */
+    SandboxWindowSurface windowSurface;
     boolean started;
     boolean resumed;
     boolean destroyed;

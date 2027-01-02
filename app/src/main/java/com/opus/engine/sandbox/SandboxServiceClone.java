@@ -101,6 +101,16 @@ final class SandboxServiceClone {
                     "Landroid/os/IVibratorManager;",
                     "Landroid/location/LocationManager;",
                     "Landroid/location/ILocationManager;",
+                    "Landroid/hardware/camera2/CameraManager;",
+                    "Landroid/hardware/ICameraService;",
+                    "Landroid/bluetooth/BluetoothManager;",
+                    "Landroid/bluetooth/BluetoothAdapter;",
+                    "Landroid/bluetooth/IBluetooth;",
+                    "Landroid/bluetooth/IBluetoothManager;",
+                    "Landroid/media/AudioManager;",
+                    "Landroid/media/IAudioService;",
+                    "Landroid/hardware/SensorManager;",
+                    "Landroid/hardware/ISensorManager;",
                     "Landroid/content/pm/PackageInstaller;",
                     "Landroid/content/pm/IPackageInstaller;",
                     "Landroid/net/ConnectivityManager;",
@@ -189,6 +199,11 @@ final class SandboxServiceClone {
         if (real == null) return null;
         try {
             Object stub = cloneWithLocalService(name, real);
+            if ("camera".equals(name)) {
+                verifyContainedCamera(stub);
+            } else if ("bluetooth".equals(name)) {
+                containBluetoothAdapter(stub);
+            }
             synchronized (svc.ctx.shared.containedServices) {
                 svc.ctx.shared.containedServices.put(name, stub);
             }
@@ -268,7 +283,9 @@ final class SandboxServiceClone {
                 && !Context.DOWNLOAD_SERVICE.equals(name)
                 && !Context.VIBRATOR_SERVICE.equals(name)
                 && !Context.JOB_SCHEDULER_SERVICE
-                        .equals(name)) {
+                        .equals(name)
+                && !"camera".equals(name)
+                && !"bluetooth".equals(name)) {
             throw new IllegalStateException(
                     "manager sem campo de servico para "
                             + "stub local: "
@@ -469,6 +486,154 @@ final class SandboxServiceClone {
                     field.set(to, field.get(from));
                 } catch (Throwable ignored) {}
             }
+        }
+    }
+
+    /** Camera contida/simulada: clone com contexto do
+     *  guest. Lista/caracteristicas sao as publicas do
+     *  aparelho (o que app sem CAMERA ve); abrir passa
+     *  o pacote do guest ao sistema, que barra sem
+     *  permissao real daquele pacote — nunca abre
+     *  como IDE. Sem frame falso Camera2 (limite
+     *  declarado). Se o contexto do clone nao for o
+     *  do guest, nao materializou: null logado em vez
+     *  de manager real disfarcado. */
+    void verifyContainedCamera(Object clone)
+            throws Exception {
+        boolean guestContext = false;
+        for (Class<?> current = clone.getClass();
+                current != null;
+                current = current.getSuperclass()) {
+            for (java.lang.reflect.Field field
+                    : current.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(
+                        field.getModifiers())
+                        || field.getType()
+                                != Context.class) {
+                    continue;
+                }
+                field.setAccessible(true);
+                if (field.get(clone) == svc.ctx) {
+                    guestContext = true;
+                }
+            }
+        }
+        if (!guestContext) {
+            throw new IllegalStateException(
+                    "CameraManager clone sem contexto"
+                            + " do guest");
+        }
+    }
+
+    /** Bluetooth contido/simulado: manager clone com
+     *  adapter clone cujos binders (IBluetooth/
+     *  IBluetoothManager) sao proxy local desligado/
+     *  sem pareados. Adapter real dentro do manager
+     *  vazaria pareados se a IDE tem BLUETOOTH_CONNECT
+     *  de outro projeto. BluetoothAdapter estatico
+     *  nao passa pelo contexto: limite declarado. */
+    void containBluetoothAdapter(Object clone)
+            throws Exception {
+        java.lang.reflect.Field adapterField = null;
+        for (Class<?> current = clone.getClass();
+                current != null && adapterField == null;
+                current = current.getSuperclass()) {
+            for (java.lang.reflect.Field field
+                    : current.getDeclaredFields()) {
+                if (!java.lang.reflect.Modifier.isStatic(
+                        field.getModifiers())
+                        && "android.bluetooth"
+                                .concat(".BluetoothAdapter")
+                                .equals(field.getType()
+                                        .getName())) {
+                    adapterField = field;
+                    break;
+                }
+            }
+        }
+        if (adapterField == null) {
+            throw new IllegalStateException(
+                    "BluetoothManager sem campo adapter"
+                            + " para conter");
+        }
+        adapterField.setAccessible(true);
+        Object realAdapter = adapterField.get(clone);
+        if (realAdapter == null) return;
+        Object adapter = allocateClone(realAdapter);
+        copyFields(realAdapter, adapter);
+        for (Class<?> current = adapter.getClass();
+                current != null;
+                current = current.getSuperclass()) {
+            for (java.lang.reflect.Field field
+                    : current.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(
+                        field.getModifiers())) {
+                    continue;
+                }
+                try {
+                    field.setAccessible(true);
+                    Class<?> type = field.getType();
+                    if (type == Context.class) {
+                        field.set(adapter, svc.ctx);
+                    } else if (type.isInterface()
+                            && (type.getName().startsWith(
+                                    "android.bluetooth")
+                                    || type.getName()
+                                            .startsWith(
+                                                    "android.os"))) {
+                        Object proxy = java.lang.reflect
+                                .Proxy.newProxyInstance(
+                                        type.getClassLoader(),
+                                        new Class<?>[]{type},
+                                        new SandboxContainedHandler(
+                                                svc.ctx,
+                                                "bluetooth",
+                                                field.get(adapter)));
+                        field.set(adapter, proxy);
+                    } else if (type.getName().contains(
+                            "BluetoothLeScanner")
+                            || type.getName().contains(
+                                    "BluetoothLeAdvertiser")
+                            || type.getName().contains(
+                                    "BluetoothGatt")) {
+                        // Desligado coerente: sem scanner/
+                        // advertiser/gatt reais cacheados.
+                        field.set(adapter, null);
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
+        // Confere: nenhum binder real sobrou no adapter.
+        for (Class<?> current = adapter.getClass();
+                current != null;
+                current = current.getSuperclass()) {
+            for (java.lang.reflect.Field field
+                    : current.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(
+                        field.getModifiers())
+                        || !field.getType().isInterface()
+                        || !field.getType().getName()
+                                .startsWith(
+                                        "android.bluetooth")) {
+                    continue;
+                }
+                field.setAccessible(true);
+                Object value = field.get(adapter);
+                if (value != null
+                        && !java.lang.reflect.Proxy
+                                .isProxyClass(
+                                        value.getClass())) {
+                    throw new IllegalStateException(
+                            "binder bluetooth real sobrou"
+                                    + " no adapter contido: "
+                                    + field.getName());
+                }
+            }
+        }
+        adapterField.set(clone, adapter);
+        if (adapterField.get(clone) != adapter) {
+            throw new IllegalStateException(
+                    "adapter contido nao trocou");
         }
     }
 

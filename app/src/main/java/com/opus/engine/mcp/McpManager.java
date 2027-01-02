@@ -34,10 +34,10 @@ public final class McpManager {
 
     public static final String[] CATEGORIES = {
             "projects", "files", "build", "libraries", "execution",
-            "console", "internal"};
+            "console", "browser", "internal"};
     public static final String[] CATEGORY_LABELS = {
             "Projetos", "Arquivos", "Compilação", "Bibliotecas",
-            "Execução", "Console Linux", "Ferramentas internas"};
+            "Execução", "Console Linux", "Navegador", "Ferramentas internas"};
     public static final String ALLOW = "allow";
     public static final String CONFIRM = "confirm";
     public static final String BLOCK = "block";
@@ -186,11 +186,21 @@ public final class McpManager {
     public boolean isRunning() { return server.isHealthy(); }
     public long uptimeMs() { return server.uptimeMs(); }
     public String lastError() { return server.lastError; }
-    public String address() { return "http://127.0.0.1:" + port() + "/mcp"; }
+    /** Porta real do servidor (fallback se a configurada estava
+     *  ocupada por outro servidor local); configurada se parado.
+     *  Tunel e UI usam esta, nunca a configurada as cegas. */
+    public int boundPort() {
+        int bound = server.boundPort();
+        return bound > 0 ? bound : port();
+    }
+
+    public String address() {
+        return "http://127.0.0.1:" + boundPort() + "/mcp";
+    }
     public String start() {
         desiredRunning = true;
         String result = server.start();
-        if (isRunning() && publicEnabled()) publicTunnel().start(port());
+        if (isRunning() && publicEnabled()) publicTunnel().start(boundPort());
         ensureWatchdog();
         return result;
     }
@@ -235,12 +245,19 @@ public final class McpManager {
                     }
                     notifyChanged();
                 }
-                if (isRunning() && publicEnabled()
-                        && !publicTunnel().healthy()) {
-                    history.log("server",
-                            "MCP watchdog: public tunnel down,"
-                                    + " restarting");
-                    publicTunnel().start(port());
+                if (isRunning() && publicEnabled()) {
+                    // start() e no-op se ja esta saudavel na
+                    // mesma porta; se o servidor voltou noutra
+                    // porta (fallback) ou o tunel caiu, ele
+                    // reaponta/reabre. Sem isso o tunel seguia
+                    // encaminhando pra porta velha: timeout.
+                    boolean wasHealthy = publicTunnel().healthy();
+                    publicTunnel().start(boundPort());
+                    if (!wasHealthy) {
+                        history.log("server",
+                                "MCP watchdog: public tunnel down,"
+                                        + " restarting");
+                    }
                 }
             } catch (Throwable ignored) {
                 // Watchdog nunca morre por um ciclo ruim.
@@ -255,8 +272,9 @@ public final class McpManager {
         ensureWatchdog();
         if (!isRunning()) {
             start();
-        } else if (publicEnabled() && !publicTunnel().healthy()) {
-            publicTunnel().start(port());
+        } else if (publicEnabled()) {
+            // No-op se saudavel na porta real; reaponta se mudou.
+            publicTunnel().start(boundPort());
         }
     }
 
@@ -284,7 +302,7 @@ public final class McpManager {
         state.put("publicProvider", value);
         stopAllTunnels();
         if (publicEnabled() && isRunning()) {
-            publicTunnel().start(port());
+            publicTunnel().start(boundPort());
         }
         notifyChanged();
         return "cloudflare".equals(value)
@@ -309,7 +327,7 @@ public final class McpManager {
         }
         state.put("publicEnabled", true);
         desiredRunning = true;
-        publicTunnel().start(port());
+        publicTunnel().start(boundPort());
         ensureWatchdog();
         return "Acesso público iniciando.";
     }
@@ -442,7 +460,7 @@ public final class McpManager {
         if (wasEnabled && !isRunning()) {
             state.put("enabled", true);
         }
-        if (isRunning() && publicEnabled()) publicTunnel().start(port());
+        if (isRunning() && publicEnabled()) publicTunnel().start(boundPort());
         ensureWatchdog();
         return result;
     }
@@ -457,6 +475,9 @@ public final class McpManager {
         desiredRunning = false;
         boolean wasEnabled = enabled();
         stopAllTunnels();
+        // Fechar a IDE limpa a sessao Cloudflare: proxima
+        // abertura gera autenticacao e URL novas.
+        cloudflare.clearSession();
         server.stop();
         if (wasEnabled) state.put("enabled", true);
     }
@@ -631,6 +652,10 @@ public final class McpManager {
     public JSONObject execute(JSONObject token, String client,
                        McpToolRegistry.Tool tool, JSONObject args,
                        long started) {
+        if (host != null) {
+            try { host.mcpActivity(client, tool.name, true); }
+            catch (Throwable ignored) {}
+        }
         try {
             JSONObject payload = McpTools.execute(this, token, client, tool, args);
             // O histórico grava resumo redigido (McpHistory.record).
@@ -650,6 +675,11 @@ public final class McpManager {
             history.record(token, client, tool, args, "failed", message, started);
             notifyChanged();
             return toolError(message);
+        } finally {
+            if (host != null) {
+                try { host.mcpActivity(client, tool.name, false); }
+                catch (Throwable ignored) {}
+            }
         }
     }
 

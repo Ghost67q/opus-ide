@@ -78,10 +78,6 @@ final class PreviewEmbeddedLaunch {
 
                     @Override public void onSessionFinished(
                             String reason) {
-                        com.opus.ide.plugins.PluginEvents
-                                .previewStopped(
-                                        host.activity,
-                                        target, reason);
                         host.previewFullscreenSection
                                 .closePreviewFullscreen(false);
                         if (host.previewDecor != null
@@ -113,11 +109,6 @@ final class PreviewEmbeddedLaunch {
                             final String detail) {
                         host.activity.postUi(new Runnable() {
                             @Override public void run() {
-                                com.opus.ide.plugins
-                                        .PluginEvents
-                                        .previewStopped(
-                                                host.activity,
-                                                target, "crash");
                                 host.previewFullscreenSection
                                         .closePreviewFullscreen(false);
                                 host.previewDecor = null;
@@ -177,6 +168,34 @@ final class PreviewEmbeddedLaunch {
                                 } catch (Throwable ignored) {}
                             }
                         };
+                    }
+                });
+        // Permissao de recurso do guest: dialog da IDE
+        // na MainActivity; recurso real pede a permissao
+        // do sistema pra IDE antes de conceder
+        // (GuestPermissionDialog). Consentimento persiste
+        // direto nas prefs do projeto (mesmo processo).
+        runner.setPermissionRequestListener(
+                new com.opus.engine.sandbox.SandboxRunner
+                        .PermissionRequestListener() {
+                    @Override public Runnable
+                            onPermissionRequest(
+                                    String[] resourceIds,
+                                    String[] permissions,
+                                    Runnable onAllow,
+                                    Runnable onDeny) {
+                        return com.opus.ide.core
+                                .GuestPermissionDialog.show(
+                                        host.activity,
+                                        new com.opus.engine
+                                                .sandbox
+                                                .SandboxPermissions(
+                                                host.activity,
+                                                host.previewKeys
+                                                        .sandboxKey()),
+                                        resourceIds,
+                                        permissions,
+                                        onAllow, onDeny);
                     }
                 });
         owner.showLaunchStep(I18n.t("s_tx_app_83"), 0.05f);
@@ -291,7 +310,8 @@ final class PreviewEmbeddedLaunch {
                                     previousRunner
                                             .cancelPending();
                                 } catch (Throwable ignored) {}
-                                previousRunner.stopWithReason(
+                                previousRunner
+                                        .stopManualWithReason(
                                         "sessao substituida"
                                                 + " por novo"
                                                 + " launch");
@@ -317,10 +337,6 @@ final class PreviewEmbeddedLaunch {
                                 return;
                             }
                             attachPreviewDecor(decor);
-                            com.opus.ide.plugins.PluginEvents
-                                    .previewStarted(
-                                            host.activity,
-                                            target, "embedded");
                             if (host.progress != null) {
                                 host.progress.setPercent(1f);
                             }

@@ -321,7 +321,7 @@ public class PreviewActivity extends Activity {
                 preparing.cancelPending();
             } catch (Throwable ignored) {}
             try {
-                preparing.stopWithReason(reason);
+                preparing.stopManualWithReason(reason);
             } catch (Throwable ignored) {}
         }
         SandboxRunner current = runner;
@@ -330,7 +330,7 @@ public class PreviewActivity extends Activity {
             current.cancelPending();
         } catch (Throwable ignored) {}
         try {
-            current.stopWithReason(reason);
+            current.stopManualWithReason(reason);
         } catch (Throwable ignored) {}
     }
 
@@ -349,6 +349,20 @@ public class PreviewActivity extends Activity {
 
     void handleBackFromIde() {
         onBackPressed();
+    }
+
+    /** Resultado do pedido ao sistema do dialog de
+     *  recurso (GuestPermissionDialog): codigo proprio,
+     *  nao mistura com pedido do guest (contido no
+     *  runner, nunca chega aqui). */
+    @Override
+    public void onRequestPermissionsResult(
+            int requestCode, String[] permissions,
+            int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode,
+                permissions, grantResults);
+        GuestPermissionDialog.handleResult(this,
+                requestCode, permissions, grantResults);
     }
 
     @Override

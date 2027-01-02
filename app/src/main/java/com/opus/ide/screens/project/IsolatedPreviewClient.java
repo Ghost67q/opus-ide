@@ -101,6 +101,11 @@ public final class IsolatedPreviewClient {
         volatile JSONObject result;
     }
     boolean deathReported;
+    /** Parada pedida pela IDE aguardando confirmacao:
+     *  processo que morre durante esse teardown e
+     *  fechamento manual, nao queda. */
+    boolean stopRequested;
+    String stopReason;
     /** Sinal de preparacao do guest ja recebido neste
      *  launch (log/progresso/iniciado): separa falha de
      *  conexao (retry automatico) de crash do guest. */
@@ -248,6 +253,8 @@ public final class IsolatedPreviewClient {
         }
         endReceived = false;
         deathReported = false;
+        stopRequested = false;
+        stopReason = null;
         // Watchdog cobre bind + abertura da tela, nao so
         // depois do LAUNCH entregue: bind preso (processo
         // morto no meio, sistema segurando) nao deixa o
@@ -291,6 +298,8 @@ public final class IsolatedPreviewClient {
     }
 
     public void stop(String reason) {
+        stopRequested = true;
+        stopReason = reason;
         main.removeCallbacks(connectRetry);
         main.removeCallbacks(launchWatchdog);
         connectRetryPending = false;
@@ -353,6 +362,13 @@ public final class IsolatedPreviewClient {
 
     public void queryStatus() {
         send(PreviewProtocol.MSG_QUERY_STATUS, null);
+    }
+
+    /** Trava de internet ao vivo no :preview. */
+    public void setNetworkAllowed(boolean allowed) {
+        Bundle bundle = new Bundle();
+        bundle.putBoolean(PreviewProtocol.KEY_NETWORK, allowed);
+        send(PreviewProtocol.MSG_SET_NETWORK, bundle);
     }
 
     /**

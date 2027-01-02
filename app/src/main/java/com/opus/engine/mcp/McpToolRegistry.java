@@ -99,6 +99,15 @@ public final class McpToolRegistry {
 
         PARAM_DESCRIPTIONS.put("project", "Project name, folder name or absolute path; defaults to the project open in the IDE.");
         PARAM_DESCRIPTIONS.put("path", "Path relative to the project root (or to the sandbox area).");
+        PARAM_DESCRIPTIONS.put("paths", "Array of paths relative to the project root (or sandbox area), max 200. Combined with path when both are given; duplicates are removed.");
+        PARAM_DESCRIPTIONS.put("files", "Array of {path, content} objects to create/overwrite in one call, max 200. All items are validated before any file is written.");
+        PARAM_DESCRIPTIONS.put("message", "Commit message for the saved version.");
+        PARAM_DESCRIPTIONS.put("title", "Short notification title (max 80 chars).");
+        PARAM_DESCRIPTIONS.put("notificationMessage", "Short notification message (max 240 chars).");
+        PARAM_DESCRIPTIONS.put("allowEmpty", "Snapshot even when nothing changed since the last commit.");
+        PARAM_DESCRIPTIONS.put("ramLimitDeltaMb", "Add this many MB to the current finite RAM limit (negative lowers it, min 0). Unlimited stays unlimited.");
+        PARAM_DESCRIPTIONS.put("cacheLimitDeltaMb", "Add this many MB to the current finite cache limit (negative lowers it, min 0). Unlimited stays unlimited.");
+        PARAM_DESCRIPTIONS.put("action", "Action to perform; see the tool description for the accepted values.");
         PARAM_DESCRIPTIONS.put("name", "Name.");
         PARAM_DESCRIPTIONS.put("package", "Android package name, e.g. com.example.myapp.");
         PARAM_DESCRIPTIONS.put("type", "Project language: java, kotlin or both.");
@@ -343,21 +352,21 @@ public final class McpToolRegistry {
         add("files_stat", "files", "File/folder info: size, line count, modified time.",
                 McpManager.ALLOW, false, "Read-only.",
                 p("project", "string", false), p("path", "string", true));
-        add("files_write", "files", "Create or overwrite a text file; returns a diff.",
+        add("files_write", "files", "Create or overwrite a text file, or many at once with files=[{path, content}] (validated before writing); returns a diff for the single form.",
                 McpManager.CONFIRM, false, "Creates or replaces the file content.",
-                p("project", "string", false), p("path", "string", true), p("content", "string", true));
+                p("project", "string", false), p("path", "string", false), p("content", "string", false), p("files", "array", false));
         add("files_edit", "files", "Replace text in a file: exact or regex, all occurrences or first only; returns a diff.",
                 McpManager.CONFIRM, false, "Changes the given file.",
                 p("project", "string", false), p("path", "string", true), p("find", "string", true), p("replace", "string", false), p("regex", "boolean", false), p("caseSensitive", "boolean", false), p("wholeWord", "boolean", false), p("multiline", "boolean", false), p("all", "boolean", false));
         add("files_insert", "files", "Insert content at a line of a file.",
                 McpManager.CONFIRM, false, "Changes the given file.",
                 p("project", "string", false), p("path", "string", true), p("line", "number", false), p("content", "string", true));
-        add("files_delete", "files", "Delete a project file or folder.",
-                McpManager.CONFIRM, true, "Permanently deletes the file or folder.",
-                p("project", "string", false), p("path", "string", true));
-        add("files_mkdir", "files", "Create a project directory.",
-                McpManager.CONFIRM, false, "Creates a folder in the project.",
-                p("project", "string", false), p("path", "string", true));
+        add("files_delete", "files", "Delete project files/folders: one path or a paths[] list in a single call. Every item is validated inside the project before anything is deleted; the confirmation dialog lists all items.",
+                McpManager.CONFIRM, true, "Permanently deletes every listed file or folder.",
+                p("project", "string", false), p("path", "string", false), p("paths", "array", false));
+        add("files_mkdir", "files", "Create project directories: one path or a paths[] list in a single call.",
+                McpManager.CONFIRM, false, "Creates the listed folders in the project.",
+                p("project", "string", false), p("path", "string", false), p("paths", "array", false));
         add("files_rename", "files", "Rename a file or folder.",
                 McpManager.CONFIRM, false, "Renames the given item.",
                 p("project", "string", false), p("path", "string", true), p("newName", "string", true));
@@ -367,16 +376,16 @@ public final class McpToolRegistry {
         add("files_copy", "files", "Copy a file or folder inside the project.",
                 McpManager.CONFIRM, false, "Copies the given item.",
                 p("project", "string", false), p("path", "string", true), p("destination", "string", true));
-        add("build_start", "build", "Start a project build (async task). variant=debug|release|preview|previewFull builds that variant without changing the saved config; omitted uses the configured build mode.",
+        add("build_start", "build", "Start a project build (async task), shown live on the project Build tab with the same state/log build_status returns. One build at a time: if one is already running (any origin), returns status=already_running with runningBuild instead of starting another. variant=debug|release|preview|previewFull builds that variant without changing the saved config; omitted uses the configured build mode. Completion carries versionName/versionCode/sha256 and the source proof.",
                 McpManager.CONFIRM, false, "Builds the project and produces an APK in the output folder (JAR/AAR for legacy library projects).",
                 p("project", "string", false), p("variant", "string", false, "debug", "release", "preview", "previewFull"));
-        add("build_status", "build", "Status and progress of a build task. includeLogs adds the project build log and crashes; includeIdeLogs also requests the IDE log (user confirmation required).",
+        add("build_status", "build", "Status, step, progress, origin, version and artifact proof of a build task; taskId omitted returns the build currently running (manual, MCP or preview) or the last finished one, with live log. includeLogs adds the project build log and crashes; includeIdeLogs also requests the IDE log (user confirmation required).",
                 McpManager.ALLOW, false, "Read-only.",
-                p("taskId", "string", true), p("project", "string", false), p("includeLogs", "boolean", false), p("includeIdeLogs", "boolean", false), p("logLimit", "number", false));
-        add("build_logs", "build", "Project build log lines (build source only, never the IDE log), optionally filtered by query and minimum level.",
+                p("taskId", "string", false), p("project", "string", false), p("includeLogs", "boolean", false), p("includeIdeLogs", "boolean", false), p("logLimit", "number", false));
+        add("build_logs", "build", "Project build log lines (build source only, never the IDE log), live from the running build session when one is running (live=true, same log as the Build tab), optionally filtered by query and minimum level.",
                 McpManager.ALLOW, false, "Read-only.",
                 p("project", "string", false), p("limit", "number", false), p("query", "string", false), p("level", "string", false, "V", "D", "I", "W", "E"));
-        add("build_apk_info", "build", "Info about the latest built artifact: APK for app projects, JAR/AAR for legacy library projects.",
+        add("build_apk_info", "build", "Latest built artifact with proof it matches current source: APK versionName/versionCode, sha256, builtAt, freshness=current|stale|unknown and upToDate against the source fingerprint recorded at build time, config version, and any build currently running (artifact on disk is still the previous one until it finishes). JAR/AAR for legacy library projects.",
                 McpManager.ALLOW, false, "Read-only.",
                 p("project", "string", false));
         add("build_config_get", "build", "Project build settings (same payload as projects_info, kept for compatibility).",
@@ -471,15 +480,15 @@ public final class McpToolRegistry {
         add("sandbox_files_read", "execution", "Read a text file from a sandbox area (files, cache or external), optionally a line range.",
                 McpManager.ALLOW, false, "Read-only.",
                 p("project", "string", false), p("area", "string", false, "files", "cache", "external"), p("path", "string", true), p("startLine", "number", false), p("endLine", "number", false));
-        add("sandbox_files_delete", "execution", "Delete a file or folder from a sandbox area (files, cache or external). The area root itself cannot be deleted.",
-                McpManager.CONFIRM, true, "Permanently deletes the sandbox file or folder.",
-                p("project", "string", false), p("area", "string", false, "files", "cache", "external"), p("path", "string", true));
-        add("sandbox_permissions_get", "execution", "Virtual environment config for the project: declared manifest permissions, granted set, internet toggle, cache/RAM limits (MB, 0 = unlimited), environment toggles (sensors, sound, volume/volumeKeys, orientation default on; vibration, clipboard, notifications default off = contained local) and current cache/sandbox sizes.",
+        add("sandbox_files_delete", "execution", "Delete files/folders from a sandbox area (files, cache or external): one path or a paths[] list, validated before deleting. The area root itself cannot be deleted.",
+                McpManager.CONFIRM, true, "Permanently deletes every listed sandbox file or folder.",
+                p("project", "string", false), p("area", "string", false, "files", "cache", "external"), p("path", "string", false), p("paths", "array", false));
+        add("sandbox_permissions_get", "execution", "Virtual environment config for the project: declared manifest permissions, granted set, internet toggle, cache/RAM limits (MB, 0 = unlimited), environment toggles (sensors, sound, volume/volumeKeys, orientation default on; vibration, clipboard default off = contained local), resources {location,camera,microphone,bluetooth,notifications:{enabled,simulated,granted}} (defaults enabled+simulated, consent not granted; notifications real posting needs enabled+granted+not simulated) and current cache/sandbox sizes.",
                 McpManager.ALLOW, false, "Read-only.",
                 p("project", "string", false));
-        add("sandbox_permissions_set", "execution", "Set virtual environment config: permission toggles, internet on/off, cacheLimitMb and ramLimitMb (0 = unlimited), environment toggles sensors/sound/volume/volumeKeys/orientation (default on) and vibration/clipboard/notifications (default off = contained local; on = real device vibration, shared clipboard, real notifications posted as the IDE). Off contains the guest: no sensor events, no vibration, muted AudioManager, volume changes blocked, orientation requests ignored, session-local clipboard, notifications never posted, or clearCache. Permissions/internet/RAM/toggles apply on the next preview launch; cache limit prunes and clearCache act immediately.",
+        add("sandbox_permissions_set", "execution", "Set virtual environment config: permission toggles, internet on/off, cacheLimitMb and ramLimitMb (0 = unlimited), environment toggles sensors/sound/volume/volumeKeys/orientation (default on) and vibration/clipboard (default off = contained local; on = real device vibration, shared clipboard), resources:{id:{enabled,simulated,granted}} and/or resource+enabled/simulated/granted for id in location/camera/microphone/bluetooth/notifications (enabled is not consent; disabling clears consent; simulated = contained/fake data, real needs the IDE system permission; legacy notifications boolean still works), or clearCache. Off contains the guest: no sensor events, no vibration, muted AudioManager, volume changes blocked, orientation requests ignored, session-local clipboard. Internet applies live to a running preview; permissions/RAM/toggles apply on the next preview launch; cache limit prunes and clearCache act immediately. ramLimitDeltaMb/cacheLimitDeltaMb adjust the current finite limit.",
                 McpManager.CONFIRM, false, "Changes what the preview app gets on its next launch; cache pruning/clearing deletes cache files now.",
-                p("project", "string", false), p("permission", "string", false), p("granted", "boolean", false), p("network", "boolean", false), p("internet", "boolean", false), p("cacheLimitMb", "number", false), p("ramLimitMb", "number", false), p("sensors", "boolean", false), p("vibration", "boolean", false), p("sound", "boolean", false), p("volume", "boolean", false), p("orientation", "boolean", false), p("volumeKeys", "boolean", false), p("clipboard", "boolean", false), p("notifications", "boolean", false), p("clearCache", "boolean", false), p("permissions", "array", false));
+                p("project", "string", false), p("permission", "string", false), p("granted", "boolean", false), p("network", "boolean", false), p("internet", "boolean", false), p("cacheLimitMb", "number", false), p("ramLimitMb", "number", false), p("sensors", "boolean", false), p("vibration", "boolean", false), p("sound", "boolean", false), p("volume", "boolean", false), p("orientation", "boolean", false), p("volumeKeys", "boolean", false), p("clipboard", "boolean", false), p("notifications", "boolean", false), p("resources", "object", false), p("resource", "string", false, "location", "camera", "microphone", "bluetooth", "notifications"), p("enabled", "boolean", false), p("simulated", "boolean", false), p("clearCache", "boolean", false), p("permissions", "array", false), p("ramLimitDeltaMb", "number", false), p("cacheLimitDeltaMb", "number", false));
         add("blackbox_get", "execution", "Preview black box: last session end (reason, process died, recent lines) and the log tail.",
                 McpManager.ALLOW, false, "Read-only.",
                 p("project", "string", false), p("limit", "number", false));
@@ -525,6 +534,47 @@ public final class McpToolRegistry {
         add("tasks_cancel", "internal", "Cancel an async task: requests build/Gradle/clone cancellation and marks the task cancelled.",
                 McpManager.CONFIRM, false, "Cancels the running work behind the task.",
                 p("taskId", "string", true));
+        add("browser_status", "browser", "MCP browser status: instance counts (visible/headless), draw-over-apps overlay permission granted or not, max instances. The browser is a real WebView inside the IDE for research, scraping tests and JS scripts against live sites.",
+                McpManager.ALLOW, false, "Read-only.");
+        add("browser_overlay", "browser", "Draw-over-apps permission for the MCP browser: action=status reports it; action=request opens the system screen for the user to grant it (headless 1x1 overlay and visible fullscreen both need it).",
+                McpManager.CONFIRM, false, "Opens the Android overlay permission screen; nothing is granted without the user.",
+                pd("action", "string", false, "status or request.", "status", "request"));
+        add("browser_open", "browser", "Open a URL in a new browser instance (max 4). mode=headless (default, invisible 1x1 overlay, JS/network/DOM still work) or visible (fullscreen overlay with the IDE browser bar, user can interact). layout=device|desktop (desktop user agent and wide viewport). waitMs waits for load (max 30000). Returns the instance snapshot with id.",
+                McpManager.CONFIRM, false, "Loads the site in a WebView inside the IDE; visible mode takes over the screen until minimized or closed.",
+                pd("url", "string", true, "http/https URL to open."), pd("mode", "string", false, "headless or visible.", "headless", "visible"), pd("layout", "string", false, "device or desktop.", "device", "desktop"), pd("sessionId", "string", false, "Optional label grouping instances/events."), pd("waitMs", "number", false, "Wait for page load, max 30000."));
+        add("browser_list", "browser", "List browser instances with url (redacted), domain, title, mode, layout, state, progress and network/log counts.",
+                McpManager.ALLOW, false, "Read-only.",
+                pd("limit", "number", false, "Page size, default 50, max 200."), pd("offset", "number", false, "Page offset."));
+        add("browser_get", "browser", "Snapshot of one browser instance by id.",
+                McpManager.ALLOW, false, "Read-only.",
+                pd("id", "string", true, "Instance id from browser_open/browser_list."));
+        add("browser_navigate", "browser", "Navigate an instance to a new http/https URL. waitMs waits for load (max 30000).",
+                McpManager.CONFIRM, false, "Changes the page loaded in the instance.",
+                pd("id", "string", true, "Instance id."), pd("url", "string", true, "http/https URL."), pd("waitMs", "number", false, "Wait for page load, max 30000."));
+        add("browser_control", "browser", "Control an instance: reload, back, forward, show (fullscreen), hide (minimize to bubble/headless), close, or layout with layout=device|desktop and optional reload.",
+                McpManager.CONFIRM, false, "show takes over the screen; close destroys the instance.",
+                pd("id", "string", true, "Instance id."), pd("action", "string", true, "reload, back, forward, show, hide, close or layout.", "reload", "back", "forward", "show", "hide", "close", "layout"), pd("layout", "string", false, "device or desktop, for action=layout.", "device", "desktop"), pd("reload", "boolean", false, "Reload after layout change."), pd("waitMs", "number", false, "Wait for load on reload, max 30000."));
+        add("browser_js", "browser", "Run a JavaScript script in the page and return its value (expression or body with return; Promises are not awaited). For scraping and live site analysis: read DOM, call fetch, extract values. expectedDomain guards against running on the wrong origin unless allowOriginMismatch=true. Script max 262144 chars, timeout default 10000, max 30000.",
+                McpManager.CONFIRM, false, "Arbitrary JS in the page: can read page data (including non-HttpOnly cookies/localStorage) and act as the logged-in user of that WebView.",
+                pd("id", "string", true, "Instance id."), pd("script", "string", true, "JavaScript to run."), pd("expectedDomain", "string", false, "Expected host; mismatch is refused."), pd("allowOriginMismatch", "boolean", false, "Run even if the domain differs."), pd("timeoutMs", "number", false, "Timeout, max 30000."));
+        add("browser_dom", "browser", "Query the DOM by CSS selector: total matches plus tag/id/class/text/attributes summary per element (no raw HTML). limit default 20, max 100.",
+                McpManager.CONFIRM, false, "Reads page content.",
+                pd("id", "string", true, "Instance id."), pd("selector", "string", true, "CSS selector."), pd("limit", "number", false, "Max elements, default 20, max 100."));
+        add("browser_network", "browser", "Captured network records of an instance (fetch/XHR/document/script/etc, redacted URLs/headers/bodies; credentials and cookies never in clear). recordId returns one full record.",
+                McpManager.CONFIRM, false, "Reads captured traffic metadata and text bodies, redacted.",
+                pd("id", "string", true, "Instance id."), pd("recordId", "string", false, "Single record id."), pd("limit", "number", false, "Page size, default 50, max 200."), pd("offset", "number", false, "Page offset."));
+        add("browser_logs", "browser", "Page logs of an instance: kind=javascript|console|error|dom|script, redacted.",
+                McpManager.CONFIRM, false, "Reads page console/error logs, redacted.",
+                pd("id", "string", true, "Instance id."), pd("kind", "string", false, "Log kind filter."), pd("limit", "number", false, "Page size, default 50, max 200."), pd("offset", "number", false, "Page offset."));
+        add("browser_sse", "browser", "Server-Sent Events of an instance: action=list connections, messages (connectionId), or close a connection.",
+                McpManager.CONFIRM, false, "close terminates the EventSource connection.",
+                pd("id", "string", true, "Instance id."), pd("action", "string", false, "list, messages or close.", "list", "messages", "close"), pd("connectionId", "string", false, "Connection id for messages/close."), pd("limit", "number", false, "Page size, default 50, max 200."), pd("offset", "number", false, "Page offset."));
+        add("browser_audit", "browser", "Passive audit of the loaded page: first/third-party requests, insecure requests, tracker domains, sensitive parameter names and findings. URL redacted.",
+                McpManager.CONFIRM, false, "Reads captured traffic summary, redacted.",
+                pd("id", "string", true, "Instance id."));
+        add("browser_clear_storage", "browser", "Clear browser storage: scope=cookies|web_storage|cache|indexeddb|cache_storage|downloads|domain|all, optional domain. Always confirmed by the user in the IDE.",
+                McpManager.CONFIRM, true, "Deletes cookies/storage/cache of the IDE browser; logins in it are lost.",
+                pd("scope", "string", true, "What to clear.", "cookies", "web_storage", "cache", "indexeddb", "cache_storage", "downloads", "domain", "all"), pd("domain", "string", false, "Domain for domain-scoped clearing."));
         add("linux_status", "console", "Linux console (Debian arm64 via proot) status: install state, ready, proot/loader present, distro/arch, last error, missing piece, running sessions, download/rootfs/free bytes and required free space. ptySupported is false: pipes only, line-by-line commands, no fullscreen apps (vim/htop).",
                 McpManager.ALLOW, false, "Read-only.",
                 p("measureSize", "boolean", false));
@@ -539,6 +589,18 @@ public final class McpToolRegistry {
         add("linux_stop", "console", "Stop Linux console work: a session by name (session=agent, or session=human only when explicitly requested), an async linux task by taskId (exec process killed, install cancelled), or all=true for every session plus install cancellation. With no arguments it stops the agent session if one is running.",
                 McpManager.CONFIRM, false, "Terminates the named session/task; running guest processes in it are killed.",
                 p("session", "string", false), p("taskId", "string", false), pd("all", "boolean", false, "Stop every Linux session and cancel any install in progress."));
+        add("version_status", "projects", "Local versioning status of the project: saved commits (newest first), files changed since the last commit and whether the tree is clean. Same store as the manual versioning screen.",
+                McpManager.ALLOW, false, "Read-only.",
+                p("project", "string", false), p("limit", "number", false));
+        add("version_commit", "projects", "Save a version of the project (local snapshot commit, same store as the manual versioning screen). The confirmation dialog lists the changed files that enter the snapshot.",
+                McpManager.CONFIRM, false, "Snapshots the current project files as a saved version; nothing is deleted or sent anywhere.",
+                p("project", "string", false), p("message", "string", false), p("allowEmpty", "boolean", false));
+        add("preview_control", "execution", "Control the running preview: action=internet with internet=true|false applies the network guard live without restarting; action=restart stops and relaunches the preview; action=mode with mode=isolated|embedded sets the preview process mode for the next launch. RAM/cache limits and permissions live in sandbox_permissions_set.",
+                McpManager.CONFIRM, false, "Changes the running preview or its next launch mode.",
+                p("project", "string", false), pd("action", "string", true, "internet, restart or mode.", "internet", "restart", "mode"), p("internet", "boolean", false), pd("mode", "string", false, "Preview process mode for the next launch.", "isolated", "embedded"));
+        add("notify_user", "internal", "Optional: post a short Android notification to the user, e.g. when a long task finishes. Coalesced: the same notice within 30s is not reposted and at most one notice every 5s. Returns status posted|coalesced|rate_limited|notifications_off.",
+                McpManager.ALLOW, false, "Shows a notification to the user; nothing else changes.",
+                p("title", "string", true), p("notificationMessage", "string", true));
         add("confirmations_get", "internal", "Status of a confirmation request. For an approved IDE-log request, result carries the full tool result including the IDE log.",
                 McpManager.ALLOW, false, "Read-only.",
                 p("confirmationId", "string", true));
@@ -599,6 +661,7 @@ public final class McpToolRegistry {
             if ("array".equals(param.type)) {
                 property.put("items", new JSONObject().put("type",
                         "permissions".equals(param.name)
+                                || "files".equals(param.name)
                                 ? "object" : "string"));
             }
             properties.put(param.name, property);

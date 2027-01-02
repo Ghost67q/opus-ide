@@ -26,6 +26,47 @@ final class GradleSyncTree {
 
     private GradleSyncTree() {}
 
+    /**
+     * Mesmo tamanho+mtime nao prova mesmo conteudo:
+     * edicao rapida de mesmo tamanho ou mtime
+     * preservado deixava a copia de trabalho compilando
+     * o fonte velho. Arquivo de codigo/config (e
+     * qualquer um ate 256 KB) compara conteudo; binario
+     * grande segue tamanho+mtime.
+     */
+    private static boolean contentDiffers(File source,
+            File target, long size) {
+        if (size > 4L * 1024 * 1024) return false;
+        if (size > 256L * 1024
+                && !isSourceLike(source.getName())) {
+            return false;
+        }
+        try {
+            return !com.opus.engine.BuildCache
+                    .hashFile(source).equals(
+                            com.opus.engine.BuildCache
+                                    .hashFile(target));
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    private static boolean isSourceLike(String name) {
+        String lower = name.toLowerCase(
+                java.util.Locale.US);
+        String[] suffixes = {".java", ".kt", ".kts",
+                ".xml", ".gradle", ".properties", ".toml",
+                ".json", ".c", ".h", ".cpp", ".hpp", ".cc",
+                ".cmake", ".txt", ".pro", ".rules", ".js",
+                ".ts", ".html", ".css", ".lua", ".aidl",
+                ".rs", ".go", ".py", ".sh", ".md"};
+        for (String suffix : suffixes) {
+            if (lower.endsWith(suffix)) return true;
+        }
+        return lower.equals("cmakelists.txt")
+                || lower.equals("androidmanifest.xml");
+    }
+
     static void syncProject(File from, File to)
             throws Exception {
         syncProject(from, to, null);
@@ -222,7 +263,9 @@ final class GradleSyncTree {
                 if (dst == null || !dst.isRegularFile()
                         || dst.size() != srcSize
                         || dst.lastModifiedTime().toMillis()
-                                != srcMtime) {
+                                != srcMtime
+                        || contentDiffers(child, target,
+                                srcSize)) {
                     // != e nao <: fonte restaurada de zip
                     // ou clone novo traz mtime antigo com
                     // conteudo novo; "mais novo que a

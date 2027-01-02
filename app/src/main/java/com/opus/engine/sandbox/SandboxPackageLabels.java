@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageItemInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ProviderInfo;
 import android.content.pm.ResolveInfo;
@@ -211,6 +212,84 @@ final class SandboxPackageLabels {
             return getActivityLogo(intent.getComponent());
         }
         return pm.host.getActivityLogo(intent);
+    }
+
+    public Drawable loadItemIcon(PackageItemInfo item,
+            ApplicationInfo appInfo) {
+        String pkg = item != null ? item.packageName
+                : appInfo != null ? appInfo.packageName
+                : null;
+        if (pm.isGuest(pkg)) {
+            int icon = item != null && item.icon != 0
+                    ? item.icon
+                    : appInfo != null ? appInfo.icon : 0;
+            return guestDrawable(icon);
+        }
+        if (pm.isHost(pkg)) {
+            return pm.host.getDefaultActivityIcon();
+        }
+        Drawable real = hostLoadItem("loadItemIcon",
+                item, appInfo);
+        if (real != null) return real;
+        return appInfo != null
+                ? pm.host.getApplicationIcon(appInfo)
+                : pm.host.getDefaultActivityIcon();
+    }
+
+    public Drawable loadItemLogo(PackageItemInfo item,
+            ApplicationInfo appInfo) {
+        String pkg = item != null ? item.packageName
+                : appInfo != null ? appInfo.packageName
+                : null;
+        if (pm.isGuest(pkg)) {
+            int logo = item != null && item.logo != 0
+                    ? item.logo
+                    : appInfo != null ? appInfo.logo : 0;
+            return logo == 0 ? null : guestDrawable(logo);
+        }
+        if (pm.isHost(pkg)) return null;
+        Drawable real = hostLoadItem("loadItemLogo",
+                item, appInfo);
+        return real != null ? real
+                : appInfo != null
+                ? pm.host.getApplicationLogo(appInfo)
+                : null;
+    }
+
+    public Drawable loadItemBanner(PackageItemInfo item,
+            ApplicationInfo appInfo) {
+        String pkg = item != null ? item.packageName
+                : appInfo != null ? appInfo.packageName
+                : null;
+        if (pm.isGuest(pkg)) {
+            int banner = item != null && item.banner != 0
+                    ? item.banner
+                    : appInfo != null ? appInfo.banner : 0;
+            return banner == 0 ? null
+                    : guestDrawable(banner);
+        }
+        if (pm.isHost(pkg)) return null;
+        Drawable real = hostLoadItem("loadItemBanner",
+                item, appInfo);
+        return real != null ? real
+                : appInfo != null
+                ? pm.host.getApplicationBanner(appInfo)
+                : null;
+    }
+
+    /** Metodo oculto do PM real, por reflexao. */
+    Drawable hostLoadItem(String name,
+            PackageItemInfo item, ApplicationInfo appInfo) {
+        try {
+            java.lang.reflect.Method method = pm.host
+                    .getClass().getMethod(name,
+                            PackageItemInfo.class,
+                            ApplicationInfo.class);
+            return (Drawable) method.invoke(pm.host,
+                    item, appInfo);
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     public Drawable getDrawable(String packageName,

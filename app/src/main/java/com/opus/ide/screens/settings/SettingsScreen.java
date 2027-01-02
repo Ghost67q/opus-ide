@@ -70,6 +70,7 @@ public final class SettingsScreen {
     LinearLayout allFilesRow;
     LinearLayout shizukuPermissionRow;
     LinearLayout notificationsRow;
+    LinearLayout overlayPermissionRow;
     TextView rootPathView;
     TextView rootStatusView;
 
@@ -305,6 +306,8 @@ public final class SettingsScreen {
             }
             updateValueRow(shizukuPermissionRow,
                     ShizukuBridge.hasPermission() ? I18n.t("s_ui_authorized") : I18n.t("s518"));
+            updateValueRow(overlayPermissionRow,
+                    Settings.canDrawOverlays(activity) ? I18n.t("s_ui_allowed") : I18n.t("s_ui_denied"));
             if (notificationsRow != null && Build.VERSION.SDK_INT >= 33) {
                 boolean granted = activity.checkSelfPermission(
                         android.Manifest.permission.POST_NOTIFICATIONS)

@@ -2,5 +2,5 @@
 
 JNIEXPORT jstring JNICALL
 {{jniName}}(JNIEnv* env, jclass clazz) {
-    return (*env)->NewStringUTF(env, "OlÃ¡ do C (Clang)");
+    return (*env)->NewStringUTF(env, "Olá! do C (Clang)");
 }

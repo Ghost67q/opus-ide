@@ -32,6 +32,56 @@ final class GradleApkFind {
         return pick(dir, task, true);
     }
 
+    /** Estado dos APKs de saida antes do build. */
+    static java.util.Map<String, String> snapshot(
+            File dir, String task) {
+        java.util.Map<String, String> out =
+                new java.util.HashMap<String, String>();
+        String kind = task != null && task.contains("Release")
+                ? "release" : "debug";
+        java.util.List<File> found =
+                new java.util.ArrayList<File>();
+        collectApks(dir, kind, found, 0);
+        for (File apk : found) {
+            out.put(apk.getAbsolutePath(),
+                    apk.length() + ":"
+                            + apk.lastModified());
+        }
+        return out;
+    }
+
+    /**
+     * APK que este build gerou/tocou vence o que ja
+     * estava na copia (flavor/modulo de build anterior
+     * mais novo que o atual). Sem nenhum tocado
+     * (UP-TO-DATE), vale a escolha normal.
+     */
+    static File findApk(File dir, String task,
+            java.util.Map<String, String> before) {
+        if (before == null) return findApk(dir, task);
+        String kind = task != null && task.contains("Release")
+                ? "release" : "debug";
+        java.util.List<File> found =
+                new java.util.ArrayList<File>();
+        collectApks(dir, kind, found, 0);
+        java.util.List<File> changed =
+                new java.util.ArrayList<File>();
+        for (File apk : found) {
+            String stamp = apk.length() + ":"
+                    + apk.lastModified();
+            if (!stamp.equals(before.get(
+                    apk.getAbsolutePath()))) {
+                changed.add(apk);
+            }
+        }
+        if (!changed.isEmpty()) {
+            File picked = choose(changed,
+                    android.os.Build.SUPPORTED_ABIS, true);
+            if (picked != null) return picked;
+        }
+        return findApk(dir, task);
+    }
+
     /**
      * Split mais novo de arquitetura que o aparelho nao
      * roda, ou null. So pra aviso nomeado quando nao ha

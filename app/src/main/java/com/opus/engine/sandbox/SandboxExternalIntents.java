@@ -72,21 +72,32 @@ final class SandboxExternalIntents {
         try {
             // Pedido de permissao que chegou sem passar pela
             // instrumentation (contexto/start direto):
-            // responde pelo toggle, nao abre tela externa.
-            if (r.permissionRequestResult(caller, intent)
-                    != null) {
+            // responde pelo estado/dialog de recurso, nao
+            // abre tela externa.
+            String[] permissionNames = SandboxActivityStack
+                    .permissionRequestNames(intent);
+            if (permissionNames != null) {
+                // Mesmo roteamento da instrumentation,
+                // preservando resultWho (Fragment/AndroidX
+                // recebe no callback dele, nao so na
+                // Activity) e o dialog de recurso.
                 if (caller != null && requestCode >= 0) {
-                    String[] permissions = intent
-                            .getStringArrayExtra(
-                                    "android.content.pm.extra"
-                                    + ".REQUEST_PERMISSIONS_NAMES");
-                    r.dispatchPermissionResult(caller,
-                            requestCode,
-                            permissions == null
-                                    ? new String[0]
-                                    : permissions);
+                    r.handlePermissionRequest(caller,
+                            resultWho, intent, requestCode);
                 }
                 return true;
+            }
+            // O virtual nunca manda pra tela de
+            // configuracoes: quem tem a permissao real
+            // e a IDE, que pede ao sistema na hora do
+            // uso (recurso real) ou entrega dado
+            // simulado. Guest abrindo configuracoes
+            // (app, localizacao, notificacao, fontes
+            // desconhecidas...) e contido aqui, sem
+            // dialog externo e sem sair do preview.
+            if (isSettingsIntent(intent)) {
+                return blockSettingsIntent(caller,
+                        resultWho, intent, requestCode);
             }
             String className = r.resolveGuestActivityClass(intent);
             if (className == null) {
@@ -172,6 +183,10 @@ final class SandboxExternalIntents {
                                          Intent intent,
                                          int requestCode) {
         if (intent == null) return false;
+        if (isSettingsIntent(intent)) {
+            return blockSettingsIntent(caller,
+                    resultWho, intent, requestCode);
+        }
         if (!hasRealHandler(intent)) {
             r.log(EngineTexts.t("s_tx_eng_87", "Intent externo sem handler: componente={0} action={1} pacote={2} dados={3}", intent.getComponent(),
                     intent.getAction(), intent.getPackage(),
@@ -197,6 +212,43 @@ final class SandboxExternalIntents {
             r.externalQueue.add(request);
         }
         showNextExternalIntent();
+        return true;
+    }
+
+    /** Tela de configuracoes do Android, por acao ou
+     *  por pacote/componente explicito. */
+    static boolean isSettingsIntent(Intent intent) {
+        if (intent == null) return false;
+        String action = intent.getAction();
+        if (action != null
+                && action.startsWith("android.settings.")) {
+            return true;
+        }
+        if ("com.android.settings".equals(
+                intent.getPackage())) {
+            return true;
+        }
+        ComponentName component = intent.getComponent();
+        return component != null
+                && "com.android.settings".equals(
+                        component.getPackageName());
+    }
+
+    /** Configuracoes contido: loga, responde cancelado
+     *  uma vez e nao abre nada fora do preview. */
+    boolean blockSettingsIntent(Activity caller,
+                                         String resultWho,
+                                         Intent intent,
+                                         int requestCode) {
+        r.detail("Intent de configuracoes do guest "
+                + "contido no preview (quem pede "
+                + "permissao real ao sistema e a IDE): "
+                + intent.getAction());
+        if (caller != null && requestCode >= 0) {
+            r.deliverActivityResult(caller, resultWho,
+                    requestCode, Activity.RESULT_CANCELED,
+                    null);
+        }
         return true;
     }
 

@@ -53,7 +53,86 @@ final class SandboxPackageState {
 
     public boolean shouldShowRequestPermissionRationale(
             String permission) {
-        return false;
+        // Nunca "negado pra sempre" no preview: ver
+        // SandboxPermissions.shouldShowRationale.
+        return pm.context != null
+                && pm.context.permissions != null
+                && pm.context.permissions
+                        .shouldShowRationale(permission);
+    }
+
+    // ---- fluxo requestPermissions do guest ----
+    // Activity.requestPermissions monta o intent pelo
+    // PackageManager do guest
+    // (buildRequestPermissionsIntent ->
+    // getPermissionControllerPackageName, ocultos fora
+    // do android.jar): sem implementar, a base do
+    // framework lancava "Not implemented" e o preview
+    // crashava antes da interceptacao do intent. O
+    // controller do preview e a propria sessao: o
+    // intent nasce apontando pro pacote do guest e
+    // quem decide e a interceptacao
+    // (SandboxPermissionRequests: desativado nega sem
+    // dialog, ativado sem consentimento abre o dialog
+    // da IDE, consentido concede), nunca o controller
+    // real do sistema nem permissao da IDE.
+
+    public String getPermissionControllerPackageName() {
+        return pm.manifest.packageName;
+    }
+
+    public Intent buildRequestPermissionsIntent(
+            String[] permissions) {
+        Intent intent = new Intent(
+                "android.content.pm.action"
+                        + ".REQUEST_PERMISSIONS");
+        intent.setPackage(pm.manifest.packageName);
+        intent.putExtra("android.content.pm.extra"
+                + ".REQUEST_PERMISSIONS_NAMES",
+                permissions);
+        return intent;
+    }
+
+    // Abstratos ocultos do mesmo fluxo (framework/
+    // biblioteca chamando nao pode cair em
+    // AbstractMethodError): estado contido da sessao,
+    // mutacao nunca delega ao host (conceder/revogar
+    // no sistema seria mexer na permissao da IDE).
+
+    public boolean arePermissionsIndividuallyControlled() {
+        return true;
+    }
+
+    public int getPermissionFlags(String permission,
+            String packageName,
+            android.os.UserHandle user) {
+        return 0;
+    }
+
+    public void updatePermissionFlags(String permission,
+            String packageName, int flagMask, int flagValues,
+            android.os.UserHandle user) {
+        pm.logOnce("pm-update-permission-flags|"
+                + permission,
+                "updatePermissionFlags contido no "
+                        + "preview: " + permission);
+    }
+
+    public void grantRuntimePermission(String packageName,
+            String permission,
+            android.os.UserHandle user) {
+        pm.logOnce("pm-grant-runtime|" + permission,
+                "grantRuntimePermission contido no "
+                        + "preview (consentimento e do "
+                        + "dialog da IDE): " + permission);
+    }
+
+    public void revokeRuntimePermission(String packageName,
+            String permission,
+            android.os.UserHandle user) {
+        pm.logOnce("pm-revoke-runtime|" + permission,
+                "revokeRuntimePermission contido no "
+                        + "preview: " + permission);
     }
 
     public int checkSignatures(String first,

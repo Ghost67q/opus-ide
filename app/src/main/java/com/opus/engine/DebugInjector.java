@@ -274,6 +274,17 @@ public final class DebugInjector {
                                        boolean debug) throws Exception {
         String xml = Files.readText(sourceManifest);
         xml = setDebuggable(xml, debug);
+        if (debug) {
+            // Projeto so nativo declara hasCode=false, mas
+            // o APK debug leva dex (R + ferramenta de
+            // debug): com hasCode=false o sistema ignora
+            // o dex e o provider nunca sobe. No debug o
+            // manifesto preparado declara o codigo que
+            // existe; release mantem o hasCode do projeto.
+            xml = xml.replaceAll(
+                    "android:hasCode\\s*=\\s*[\"']false[\"']",
+                    "android:hasCode=\"true\"");
+        }
         if (debug && !xml.contains("opus.debug.OpusDebugProvider")) {
             String components =
                     "\n        <provider\n"
@@ -289,11 +300,26 @@ public final class DebugInjector {
                     + "            android:process=\":opusdebug\"\n"
                     + "            android:theme=\"@android:style/Theme.Translucent.NoTitleBar\" />\n    ";
             int close = xml.lastIndexOf("</application>");
-            if (close < 0) {
-                throw new IllegalStateException(
-                        "AndroidManifest.xml sem </application>");
+            if (close >= 0) {
+                xml = xml.substring(0, close) + components
+                        + xml.substring(close);
+            } else {
+                // <application ... /> self-closing (projeto
+                // so nativo): abre a tag e injeta dentro.
+                java.util.regex.Matcher selfClosing =
+                        java.util.regex.Pattern.compile(
+                                "(<application\\b[^>]*?)/>")
+                                .matcher(xml);
+                if (!selfClosing.find()) {
+                    throw new IllegalStateException(
+                            "AndroidManifest.xml sem "
+                            + "</application>");
+                }
+                xml = xml.substring(0, selfClosing.start())
+                        + selfClosing.group(1) + ">"
+                        + components + "</application>"
+                        + xml.substring(selfClosing.end());
             }
-            xml = xml.substring(0, close) + components + xml.substring(close);
         }
         File prepared = new File(cacheDir, "AndroidManifest.xml");
         Files.writeText(prepared, xml);
@@ -303,7 +329,7 @@ public final class DebugInjector {
     private static String setDebuggable(String xml, boolean debug) {
         String value = debug ? "true" : "false";
         Pattern pattern = Pattern.compile(
-                "android:debuggable\\s*=\\s*\"(true|false)\"");
+                "android:debuggable\\s*=\\s*[\"'](true|false)[\"']");
         Matcher matcher = pattern.matcher(xml);
         if (matcher.find()) {
             return matcher.replaceFirst("android:debuggable=\"" + value + "\"");

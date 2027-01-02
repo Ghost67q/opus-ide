@@ -137,6 +137,19 @@ public final class McpTasks {
         manager.notifyChanged();
     }
 
+    /** Campo extra na tarefa (build/prova), mesmo JSON. */
+    public void attach(JSONObject task, String key,
+                       Object value) {
+        if (task == null || key == null) return;
+        synchronized (task) {
+            try {
+                task.put(key, value == null
+                        ? JSONObject.NULL : value);
+            } catch (Throwable ignored) {}
+        }
+        manager.notifyChanged();
+    }
+
     public void appendLog(JSONObject task, String line) {
         if (task == null || line == null) return;
         synchronized (task) {

@@ -44,6 +44,26 @@ public final class Prefs {
         sp(ctx).edit().putInt(key, value).apply();
     }
 
+    private static long getLong(Context ctx, String key, long fallback) {
+        return sp(ctx).getLong(key, fallback);
+    }
+
+    private static void putLong(Context ctx, String key, long value) {
+        sp(ctx).edit().putLong(key, value).apply();
+    }
+
+    // Update pelo GitHub: versao recusada fica quieta por um tempo.
+    public static String updateDismissedTag(Context ctx) {
+        return getString(ctx, "update_dismissed_tag", "");
+    }
+    public static long updateDismissedAt(Context ctx) {
+        return getLong(ctx, "update_dismissed_at", 0);
+    }
+    public static void setUpdateDismissed(Context ctx, String tag, long at) {
+        putString(ctx, "update_dismissed_tag", tag);
+        putLong(ctx, "update_dismissed_at", at);
+    }
+
     // Tema
     public static String themeMode(Context ctx) { return getString(ctx, "theme_mode", "dark"); }
     public static void setThemeMode(Context ctx, String v) { putString(ctx, "theme_mode", v); }

@@ -43,10 +43,10 @@ public final class McpSettingsScreen {
     private static final String[] CATEGORY_LABEL_KEYS = {
             "s_mcp_cat_projects", "s_mcp_cat_files", "s_mcp_cat_build",
             "s_mcp_cat_libraries", "s_mcp_cat_execution",
-            "s_mcp_cat_console", "s_mcp_cat_internal"};
+            "s_mcp_cat_console", "s_mcp_cat_browser", "s_mcp_cat_internal"};
     private static final String[] CATEGORY_DESC_KEYS = {
             "s272", "s273", "s274", "s275", "s665",
-            "s_mcp_cat_console_desc", "s276"};
+            "s_mcp_cat_console_desc", "s_mcp_cat_browser_desc", "s276"};
 
     private final MainActivity activity;
     private final LinearLayout rootView;

@@ -111,11 +111,19 @@ public final class BuildEngine {
             Listener listener, boolean preview,
             boolean forceFullPreview) throws Exception {
         final String buildId = LogFormat.newSessionId("build");
+        // Sessao unica: tela, notificacao e MCP leem o
+        // mesmo estado/log; segundo build simultaneo e
+        // recusado aqui nomeando o que esta rodando.
+        final com.opus.engine.build.BuildSession.Session session =
+                com.opus.engine.build.BuildSession.begin(
+                        buildId, project, preview);
         final StringBuilder captured = new StringBuilder();
         final boolean[] tagged = new boolean[1];
         Listener capturing = new Listener() {
             @Override public void onStep(String step,
                                          float fraction) {
+                com.opus.engine.build.BuildSession.step(
+                        session, step, fraction);
                 if (listener != null) {
                     listener.onStep(step, fraction);
                 }
@@ -147,6 +155,8 @@ public final class BuildEngine {
                 if (captured.length() > 200000) {
                     captured.delete(0, captured.length() - 200000);
                 }
+                com.opus.engine.build.BuildSession.log(
+                        session, out);
                 if (listener != null) listener.onLog(out);
             }
         };
@@ -164,6 +174,8 @@ public final class BuildEngine {
                                     : ""));
             AndroidLogger.saveBuildLog(ctx, project.dir,
                     captured.toString());
+            com.opus.engine.build.BuildSession.finish(
+                    ctx, session, project, result);
             return result;
         } catch (Throwable t) {
             String message = com.opus.engine.build.BuildLog
@@ -185,6 +197,8 @@ public final class BuildEngine {
                             : "Build falhou: " + message);
             AndroidLogger.saveBuildLog(ctx, project.dir,
                     captured.toString());
+            com.opus.engine.build.BuildSession.fail(
+                    session, message, isCancelled());
             if (t instanceof Exception) throw (Exception) t;
             throw new IllegalStateException(message, t);
         }
@@ -366,8 +380,11 @@ public final class BuildEngine {
                 }
             }
 
+            File mergedManifest = com.opus.engine.build
+                    .ManifestMerge.merge(manifest, libs,
+                            cacheDir, config);
             File preparedManifest = DebugInjector.prepareManifest(
-                    ctx, manifest, cacheDir, config, config.isDebug());
+                    ctx, mergedManifest, cacheDir, config, config.isDebug());
             // A ferramenta de debug é gerada DEPOIS dos recursos:
             // compileResources apaga a pasta gen inteira, e gerar
             // antes fazia o manifesto apontar para classes que não
@@ -380,6 +397,9 @@ public final class BuildEngine {
             if (com.opus.engine.build.ViewBindingGen.needed(srcMain)) {
                 com.opus.engine.build.ViewBindingGen.generate(
                         srcMain, genDir, config.packageName, log);
+            } else {
+                com.opus.engine.build.ViewBindingGen.prune(
+                        genDir, config.packageName);
             }
             File debugSources = config.isDebug()
                     ? DebugInjector.generateSources(ctx, cacheDir, config)
@@ -387,12 +407,42 @@ public final class BuildEngine {
 
             List<File> kotlinSources = com.opus.engine.build.BuildChecks.kotlinSources(srcMain);
             File kotlinClasses = new File(buildDir, "kotlin-classes");
+            if (kotlinSources.isEmpty()) {
+                // Apagou o ultimo .kt: classe velha nao pode
+                // continuar entrando no dex.
+                Files.deleteRecursive(kotlinClasses);
+                new File(cacheDir, "kotlin.key").delete();
+            }
             if (!kotlinSources.isEmpty()) {
                 com.opus.engine.build.BuildChecks.step(log, "Kotlin (kotlinc)", 0.38f);
+                // Kotlin le as fontes Java do projeto: API
+                // Java mudou, Kotlin recompila junto. Chave
+                // sem isso reaproveitava classe defasada.
                 String kotlinKey = BuildCache.sha256(
-                        BuildCache.stampFiles(kotlinSources) + "|"
-                                + BuildCache.stampFiles(compileJars) + "|"
-                                + BuildCache.stampTree(genDir, ".java")
+                        BuildCache.hashTree(
+                                new File(srcMain, "java"),
+                                ".kt") + "|"
+                                + BuildCache.hashTree(
+                                        new File(srcMain,
+                                                "kotlin"),
+                                        ".kt") + "|"
+                                + BuildCache.hashFiles(compileJars) + "|"
+                                + BuildCache.stampFile(
+                                        Toolchain
+                                                .androidJar(ctx))
+                                + "|"
+                                + BuildCache.hashTree(
+                                        new File(srcMain, "java"),
+                                        ".java") + "|"
+                                + BuildCache.hashTree(
+                                        new File(srcMain,
+                                                "kotlin"),
+                                        ".java") + "|"
+                                + BuildCache.hashTree(genDir, ".java")
+                                + "|" + BuildCache.hashFiles(
+                                        libs.processorJars())
+                                + "|" + BuildCache.hashFiles(
+                                        libs.kotlinPluginJars)
                                 + "|" + libs.kotlinPlugins + "|meta20skip"
                                 + "|mod=" + Toolchain
                                         .kotlinCompilerZip(ctx)
@@ -400,13 +450,38 @@ public final class BuildEngine {
                                 + "|java=" + config.javaVersion
                                 + "|minSdk=" + config.minSdk);
                 File kotlinKeyFile = new File(cacheDir, "kotlin.key");
+                String storedKotlinKey = kotlinKeyFile.isFile()
+                        ? Files.readText(kotlinKeyFile).trim()
+                        : "";
+                int storedKotlinClasses = -1;
+                int kotlinKeyCut = storedKotlinKey
+                        .lastIndexOf(':');
+                if (kotlinKeyCut > 0) {
+                    try {
+                        storedKotlinClasses = Integer.parseInt(
+                                storedKotlinKey.substring(
+                                        kotlinKeyCut + 1));
+                        storedKotlinKey = storedKotlinKey
+                                .substring(0, kotlinKeyCut);
+                    } catch (Exception ignored) {
+                    }
+                }
                 if (kotlinClasses.isDirectory()
-                        && Files.countRecursive(kotlinClasses) > 0
-                        && kotlinKeyFile.isFile()
-                        && kotlinKey.equals(
-                                Files.readText(kotlinKeyFile).trim())) {
+                        && storedKotlinClasses > 0
+                        && Files.listRecursive(kotlinClasses,
+                                ".class").size()
+                                == storedKotlinClasses
+                        && kotlinKey.equals(storedKotlinKey)) {
                     log.onLog(EngineTexts.t("s_tx_eng_138", "  cache: Kotlin reaproveitado"));
                 } else {
+                // Chave invalidada antes de mutar e kapt
+                // limpo: interrupcao nao deixa chave velha
+                // casando com classe parcial, e stub de
+                // classe Kotlin apagada nao volta pelo
+                // incremental do kapt.
+                kotlinKeyFile.delete();
+                Files.deleteRecursive(new File(buildDir,
+                        "kapt"));
                 Files.deleteRecursive(kotlinClasses);
                 kotlinClasses.mkdirs();
                 List<File> classpath = new ArrayList<File>();
@@ -455,7 +530,9 @@ public final class BuildEngine {
                                 + " stub(s)");
                     }
                 }
-                Files.writeText(kotlinKeyFile, kotlinKey + "\n");
+                Files.writeText(kotlinKeyFile, kotlinKey + ":"
+                        + Files.listRecursive(kotlinClasses,
+                                ".class").size() + "\n");
                 log.onLog(EngineTexts.t("s_tx_eng_139", "  {0} arquivo(s) Kotlin compilado(s)", kotlinSources.size()));
                 }
             }

@@ -17,9 +17,11 @@ import com.opus.engine.buildgradler.GradleEngine;
 import com.opus.engine.mcp.tools.AppearanceTools;
 import com.opus.engine.mcp.tools.FileTools;
 import com.opus.engine.mcp.tools.LibraryTools;
+import com.opus.engine.mcp.tools.BrowserTools;
 import com.opus.engine.mcp.tools.LinuxTools;
 import com.opus.engine.mcp.tools.LogTools;
 import com.opus.engine.mcp.tools.SandboxTools;
+import com.opus.engine.mcp.tools.VersionTools;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -70,6 +72,24 @@ public final class McpTools {
                               McpToolRegistry.Tool tool,
                               JSONObject args) throws Exception {
         String name = tool.name;
+        if ("notify_user".equals(name)) {
+            McpHost host = requireHost(manager, name);
+            String title = args == null ? ""
+                    : args.optString("title", "").trim();
+            String message = args == null ? ""
+                    : args.optString("notificationMessage", "")
+                            .trim();
+            if (title.isEmpty() || message.isEmpty()) {
+                throw new Exception("notify_user requires"
+                        + " non-empty title and"
+                        + " notificationMessage.");
+            }
+            String status = host.postUserNotification(
+                    client, title, message);
+            return new JSONObject()
+                    .put("status", status)
+                    .put("posted", "posted".equals(status));
+        }
         if ("projects_list".equals(name)) {
             boolean includeArchived = args != null
                     && args.optBoolean("includeArchived", false);
@@ -236,6 +256,15 @@ public final class McpTools {
         if (name.startsWith("files_")) {
             return FileTools.files(manager, name, args);
         }
+        if (name.startsWith("version_")) {
+            return VersionTools.execute(manager, name, args);
+        }
+        if ("preview_control".equals(name)) {
+            return previewControl(manager, args);
+        }
+        if (name.startsWith("browser_")) {
+            return BrowserTools.execute(manager, name, args);
+        }
         if (name.startsWith("linux_")) {
             return LinuxTools.execute(manager, client, name,
                     args);
@@ -244,13 +273,60 @@ public final class McpTools {
             return startBuild(manager, client, name, args);
         }
         if ("build_status".equals(name) || "tasks_get".equals(name)) {
-            JSONObject task = manager.tasks.get(
-                    args.optString("taskId", ""));
+            String taskId = args.optString("taskId", "");
+            JSONObject task = manager.tasks.get(taskId);
+            if (task == null && taskId.isEmpty()) {
+                // Sem taskId: o build em andamento (manual,
+                // MCP ou preview) ou o ultimo terminado, da
+                // mesma sessao que a tela mostra.
+                com.opus.engine.build.BuildSession.Session live =
+                        com.opus.engine.build.BuildSession
+                                .current();
+                if (live == null) {
+                    live = com.opus.engine.build.BuildSession
+                            .last();
+                }
+                if (live == null) {
+                    throw new Exception(
+                            "No build running or finished yet");
+                }
+                JSONObject out = live.snapshot(true,
+                        Math.max(10, Math.min(1000,
+                                args.optInt("logLimit", 300))));
+                return LogTools.attachStatusLogs(manager, token,
+                        client, tool, args, out,
+                        live.projectPath);
+            }
             if (task == null) {
                 throw new Exception("Task not found: "
-                        + args.optString("taskId", ""));
+                        + taskId);
             }
             JSONObject out = new JSONObject(task.toString());
+            // Sessao viva/last com o mesmo taskId entra
+            // inteira: estado, etapa, versao e prova que
+            // o usuario esta vendo na aba Build.
+            com.opus.engine.build.BuildSession.Session session =
+                    com.opus.engine.build.BuildSession
+                            .forProject(task.optString(
+                                    "project", ""));
+            if (session != null
+                    && taskId.equals(session.origin.taskId)) {
+                out.put("build", session.snapshot(false, 0));
+                out.put("status", session.status);
+                out.put("step", session.step);
+                out.put("progress", session.progress);
+                if (session.proof != null) {
+                    out.put("proof", session.proof);
+                    out.put("versionName", session.proof
+                            .optString("versionName",
+                                    session.configVersionName));
+                    out.put("versionCode", session.proof
+                            .optInt("versionCode",
+                                    session.configVersionCode));
+                    out.put("sha256", session.proof
+                            .optString("sha256", ""));
+                }
+            }
             return LogTools.attachStatusLogs(manager, token,
                     client, tool, args, out,
                     task.optString("project", ""));
@@ -287,17 +363,29 @@ public final class McpTools {
             Models.ProjectInfo project = resolveProject(manager, args);
             int limit = Math.max(10, Math.min(1000,
                     args.optInt("limit", 300)));
-            // Build source only; the IDE log is separate and
-            // confirmation-gated (includeIdeLogs/logs_get).
-            String log = AndroidLogger.readBuildLog(manager.ctx,
-                    project.dir, Math.max(limit, 1000));
-            return new JSONObject()
+            // Build rodando: log ao vivo da sessao (o mesmo
+            // da aba Build), nao o salvo do build anterior.
+            com.opus.engine.build.BuildSession.Session live =
+                    com.opus.engine.build.BuildSession
+                            .forProject(project.dir
+                                    .getAbsolutePath());
+            boolean liveLog = live != null && live.running();
+            String log = liveLog ? live.logText()
+                    : AndroidLogger.readBuildLog(manager.ctx,
+                            project.dir,
+                            Math.max(limit, 1000));
+            JSONObject out = new JSONObject()
                     .put("project", project.dir.getAbsolutePath())
                     .put("level", LogTools.normalizeLevel(
                             args.optString("level", "")))
+                    .put("live", liveLog)
                     .put("log", LogTools.filterLines(log,
                             args.optString("query", ""),
                             args.optString("level", ""), limit));
+            if (live != null) {
+                out.put("build", live.snapshot(false, 0));
+            }
+            return out;
         }
         if ("build_apk_info".equals(name)) {
             return artifactInfo(manager,
@@ -530,6 +618,13 @@ public final class McpTools {
                         args.optBoolean("fullscreen", false));
             }
             if (!out.has("status")) out.put("status", "building");
+            com.opus.engine.build.BuildSession.Session session =
+                    com.opus.engine.build.BuildSession
+                            .forProject(project.dir
+                                    .getAbsolutePath());
+            if (session != null) {
+                out.put("build", session.snapshot(false, 0));
+            }
             return out;
         }
         if ("preview_stop".equals(name)) {
@@ -558,6 +653,19 @@ public final class McpTools {
                 }
                 out = new JSONObject(detail.toString());
                 out.put("hostAvailable", true);
+                String previewProject =
+                        out.optString("project", "");
+                com.opus.engine.build.BuildSession.Session session =
+                        previewProject.isEmpty()
+                                ? com.opus.engine.build
+                                        .BuildSession.current()
+                                : com.opus.engine.build
+                                        .BuildSession.forProject(
+                                                previewProject);
+                if (session != null) {
+                    out.put("build",
+                            session.snapshot(false, 0));
+                }
             }
             return LogTools.attachStatusLogs(manager, token,
                     client, tool, args, out,
@@ -675,8 +783,33 @@ public final class McpTools {
                     + project.config.kind);
         }
         final String buildVariant = variant;
+        // Um build por vez, qualquer origem: segundo pedido
+        // nao empilha nem finge que comecou; devolve o que
+        // esta rodando (mesmo estado da tela).
+        com.opus.engine.build.BuildSession.Session running =
+                com.opus.engine.build.BuildSession.current();
+        if (running != null) {
+            JSONObject busy = new JSONObject();
+            busy.put("status", "already_running");
+            busy.put("taskId", running.origin.taskId.isEmpty()
+                    ? JSONObject.NULL : running.origin.taskId);
+            busy.put("project", project.dir.getAbsolutePath());
+            busy.put("runningBuild", running.snapshot(true, 50));
+            return busy;
+        }
         final JSONObject task = manager.tasks.create(client, name,
                 project.dir.getAbsolutePath());
+        final String taskId = task.optString("id");
+        final String clientName = client;
+        // Usuario ve na hora: projeto na aba Build, log ao
+        // vivo da sessao unica, como se tivesse tocado.
+        if (manager.host != null) {
+            manager.host.showBuild(
+                    project.dir.getAbsolutePath(), client, name,
+                    buildVariant.isEmpty()
+                            ? project.config.buildMode
+                            : buildVariant);
+        }
         final boolean installAfter = "debug_start".equals(name);
         new Thread(new Runnable() {
             @Override public void run() {
@@ -706,15 +839,61 @@ public final class McpTools {
                         project.config.buildMode =
                                 ProjectConfig.MODE_RELEASE;
                     }
-                    if ("preview".equals(buildVariant)) {
-                        result = BuildEngine.buildPreview(
-                                manager.ctx, project, listener);
-                    } else if ("previewFull".equals(buildVariant)) {
-                        result = BuildEngine.buildPreviewFull(
-                                manager.ctx, project, listener);
-                    } else {
-                        result = BuildEngine.build(manager.ctx,
-                                project, listener);
+                    com.opus.engine.build.BuildSession
+                            .OriginScope scope =
+                            com.opus.engine.build.BuildSession
+                                    .markOrigin("mcp",
+                                            clientName, name,
+                                            buildVariant.isEmpty()
+                                                    ? project.config
+                                                            .buildMode
+                                                    : buildVariant,
+                                            taskId);
+                    try {
+                        if ("preview".equals(buildVariant)) {
+                            result = BuildEngine.buildPreview(
+                                    manager.ctx, project,
+                                    listener);
+                        } else if ("previewFull"
+                                .equals(buildVariant)) {
+                            result = BuildEngine
+                                    .buildPreviewFull(
+                                            manager.ctx, project,
+                                            listener);
+                        } else {
+                            result = BuildEngine.build(
+                                    manager.ctx, project,
+                                    listener);
+                        }
+                    } finally {
+                        scope.close();
+                    }
+                    // Prova na tarefa: versao/hash/fonte que
+                    // a IA cita e o usuario confere na tela.
+                    com.opus.engine.build.BuildSession.Session
+                            done = com.opus.engine.build
+                                    .BuildSession.forProject(
+                                            project.dir
+                                                    .getAbsolutePath());
+                    if (done != null) {
+                        manager.tasks.attach(task, "build",
+                                done.snapshot(false, 0));
+                        if (done.proof != null) {
+                            manager.tasks.attach(task, "proof",
+                                    done.proof);
+                            manager.tasks.attach(task,
+                                    "versionName", done.proof
+                                            .optString(
+                                                    "versionName",
+                                                    done.configVersionName));
+                            manager.tasks.attach(task,
+                                    "versionCode", done.proof
+                                            .optInt("versionCode",
+                                                    done.configVersionCode));
+                            manager.tasks.attach(task, "sha256",
+                                    done.proof.optString(
+                                            "sha256", ""));
+                        }
                     }
                     manager.tasks.update(task, "completed", 1,
                             "Build completed",
@@ -752,6 +931,9 @@ public final class McpTools {
         out.put("kind", project.config.kind);
         out.put("variant", buildVariant.isEmpty()
                 ? project.config.buildMode : buildVariant);
+        out.put("configVersionName", project.config.versionName);
+        out.put("configVersionCode", project.config.versionCode);
+        out.put("shownOnScreen", manager.host != null);
         out.put("configMutated", false);
         return out;
     }
@@ -771,7 +953,35 @@ public final class McpTools {
         // Compatibility keys.
         out.put("apk", "app".equals(kind) && artifact != null
                 ? artifact.getAbsolutePath() : JSONObject.NULL);
+        // Versao do config ao lado da do artefato: divergiu,
+        // o artefato e de antes da troca de versao.
+        out.put("configVersionName", project.config.versionName);
+        out.put("configVersionCode", project.config.versionCode);
+        // Build rodando agora: o artefato em disco ainda e
+        // o anterior ate esse build terminar.
+        com.opus.engine.build.BuildSession.Session live =
+                com.opus.engine.build.BuildSession.current();
+        out.put("buildRunning", live != null);
+        if (live != null) {
+            out.put("runningBuild", live.snapshot(false, 0));
+        }
+        com.opus.engine.build.BuildSession.Session lastBuild =
+                com.opus.engine.build.BuildSession.forProject(
+                        project.dir.getAbsolutePath());
+        if (lastBuild != null) {
+            out.put("lastBuild", lastBuild.snapshot(false, 0));
+        }
         if (artifact != null) {
+            // Hash, data, versao do APK e freshness contra
+            // o fonte atual (current/stale/unknown).
+            JSONObject proof = com.opus.engine.build
+                    .ArtifactProof.describe(manager.ctx,
+                            project, artifact);
+            java.util.Iterator<String> keys = proof.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                out.put(key, proof.opt(key));
+            }
             out.put("sizeBytes", artifact.length());
             out.put("modifiedAt", artifact.lastModified());
             if ("app".equals(kind)) {
@@ -1088,6 +1298,52 @@ public final class McpTools {
 
     private static int clamp(int value, int min, int max) {
         return Math.max(min, Math.min(max, value));
+    }
+
+    /** preview_control: internet ao vivo, restart, modo. */
+    private static JSONObject previewControl(
+            McpManager manager, JSONObject args)
+            throws Exception {
+        String action = args.optString("action", "");
+        McpHost host = requireHost(manager, "preview_control");
+        if ("internet".equals(action)) {
+            if (!args.has("internet")) {
+                throw new Exception(
+                        "Missing required parameter: internet");
+            }
+            boolean allowed = args.optBoolean("internet", false);
+            Models.ProjectInfo project =
+                    resolveProject(manager, args);
+            new com.opus.engine.sandbox.SandboxPermissions(
+                    manager.ctx, sandboxKey(project))
+                    .setNetworkAllowed(allowed);
+            JSONObject out = host.previewSetInternetLive(allowed);
+            out.put("action", action);
+            out.put("project", project.dir.getAbsolutePath());
+            return out;
+        }
+        if ("restart".equals(action)) {
+            JSONObject out = host.previewRestart();
+            out.put("action", action);
+            return out;
+        }
+        if ("mode".equals(action)) {
+            String mode = args.optString("mode", "");
+            if (!"isolated".equals(mode)
+                    && !"embedded".equals(mode)) {
+                throw new Exception(
+                        "mode must be isolated or embedded");
+            }
+            JSONObject settings = new JSONObject();
+            settings.put("isolatedPreview",
+                    "isolated".equals(mode));
+            host.applyIdeSettings(settings);
+            return new JSONObject().put("action", action)
+                    .put("mode", mode)
+                    .put("appliesOn", "next preview launch");
+        }
+        throw new Exception("Unknown preview_control action: "
+                + action + " (internet, restart or mode)");
     }
 
     // ---------- utilities ----------

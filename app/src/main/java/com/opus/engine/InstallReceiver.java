@@ -45,7 +45,14 @@ public class InstallReceiver extends BroadcastReceiver {
             else android.util.Log.i("OpusIDE",
                     "[install] Aplicativo instalado");
         } else {
-            String msg = message == null ? ("Falha na instalação (status " + status + ")") : message;
+            InstallFailure.Kind kind = InstallFailure
+                    .classifySessionStatus(status, message);
+            String detail = message == null ? "" : message;
+            String msg = kind == InstallFailure.Kind.CANCELLED
+                    ? "Instalação cancelada"
+                    : "Falha na instalação (" + kind.name()
+                            + (detail.isEmpty() ? ""
+                                    : ": " + detail) + ")";
             if (listener != null) listener.onFailure(msg);
             else android.util.Log.w("OpusIDE", "[install] " + msg);
         }

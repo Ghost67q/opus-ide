@@ -9,7 +9,7 @@ the IDE uses for a native project.
   Java 17, minSdk 26, targetSdk 34).
 - `app/src/main/java` — all sources, compiled together:
   `com.opus.ide` (the app), `com.opus.engine` (build engine,
-  Gradle, sandbox, MCP, Linux, plugins) and `com.opus.ui`
+  Gradle, sandbox, MCP, Linux) and `com.opus.ui`
   (theme and components).
 - `app/src/main/AndroidManifest.xml`, `res/`, `assets/` —
   manifest, resources, templates, i18n (Portuguese and English)

@@ -56,47 +56,128 @@ final class McpHostBridge implements McpHost {
         activity.notice(clientName + I18n.t("s209") + name);
     }
 
+    /** Confirmação aguardando: dialog só em foreground;
+     *  fora, notificação com Aprovar/Recusar. */
+    private static final class PendingConfirm {
+        final JSONObject info;
+        final ConfirmationCallback callback;
+        boolean shown;
+        boolean decided;
+        PendingConfirm(JSONObject info,
+                       ConfirmationCallback callback) {
+            this.info = info;
+            this.callback = callback;
+        }
+    }
+
+    private final java.util.Map<String, PendingConfirm> pending =
+            new java.util.LinkedHashMap<String, PendingConfirm>();
+
     @Override public void requestConfirmation(
             final JSONObject info,
             final ConfirmationCallback callback) {
+        final String id = info.optString("confirmationId");
+        synchronized (pending) {
+            pending.put(id, new PendingConfirm(info, callback));
+        }
+        McpNotifications.confirmationPending(activity, info);
+        if (McpNotifications.isForeground()) showConfirm(id);
+    }
+
+    private void showConfirm(final String id) {
         activity.postUi(new Runnable() {
             @Override public void run() {
+                final PendingConfirm entry;
+                synchronized (pending) {
+                    entry = pending.get(id);
+                    if (entry == null || entry.decided
+                            || entry.shown) return;
+                    if (!activity.isAlive()) {
+                        entry.decided = true;
+                        pending.remove(id);
+                    } else {
+                        entry.shown = true;
+                    }
+                }
                 if (!activity.isAlive()) {
-                    callback.onDecision(false);
+                    entry.callback.onDecision(false);
                     return;
                 }
-                final boolean[] decided = {false};
-                String message = I18n.t("s_ui_client")
-                        + info.optString("client")
-                        + I18n.t("s_ui_project")
-                        + info.optString("project")
-                        + I18n.t("s210") + info.optString("tool")
-                        + " — " + info.optString("operation")
-                        + I18n.t("s_ui_resources")
-                        + info.optString("resources")
-                        + I18n.t("s211")
-                        + info.optString("consequences")
-                        + (info.optBoolean("ideLogs", false)
-                                ? I18n.t(
-                                        "s_mcp_ide_logs_confirm")
-                                : "");
-                Dialogs.decision(activity, I18n.t("s212"),
-                        UiText.muted(activity, message),
-                        I18n.t("s_ui_allow"), new Runnable() {
+                android.app.AlertDialog dialog =
+                        McpConfirmDialog.show(activity, entry.info,
+                        new Runnable() {
                             @Override public void run() {
-                                if (!decided[0]) {
-                                    decided[0] = true;
-                                    callback.onDecision(true);
-                                }
+                                decideFromDialog(id, entry, true);
                             }
                         }, new Runnable() {
                             @Override public void run() {
-                                if (!decided[0]) {
-                                    decided[0] = true;
-                                    callback.onDecision(false);
-                                }
+                                decideFromDialog(id, entry, false);
                             }
                         });
+                McpNotifications.registerDialog(id, dialog);
+            }
+        });
+    }
+
+    private void decideFromDialog(String id,
+                                  PendingConfirm entry,
+                                  boolean approved) {
+        synchronized (pending) {
+            if (entry.decided) return;
+            entry.decided = true;
+            pending.remove(id);
+        }
+        McpNotifications.confirmationDecided(activity, id);
+        entry.callback.onDecision(approved);
+    }
+
+    @Override public void confirmationDecided(String id) {
+        synchronized (pending) {
+            PendingConfirm entry = pending.remove(id);
+            if (entry != null) entry.decided = true;
+        }
+        McpNotifications.confirmationDecided(activity, id);
+    }
+
+    @Override public void onIdeForeground() {
+        java.util.List<String> ids;
+        synchronized (pending) {
+            ids = new java.util.ArrayList<String>(pending.keySet());
+        }
+        for (String id : ids) showConfirm(id);
+    }
+
+    @Override public void mcpActivity(String client, String tool,
+                                      boolean running) {
+        KeepAliveService.setMcpActivity(
+                activity, client, tool, running);
+    }
+
+    @Override public String postUserNotification(String client,
+                                                 String title,
+                                                 String message) {
+        return McpNotifications.postNotice(
+                activity, client, title, message);
+    }
+
+    @Override public void showBuild(final String projectPath,
+                                    final String client,
+                                    final String tool,
+                                    final String variant) {
+        final Models.ProjectInfo project =
+                McpHostSetup.findProject(activity, projectPath);
+        if (project == null) return;
+        activity.postUi(new Runnable() {
+            @Override public void run() {
+                // Mesma tela do toque manual: projeto aberto
+                // na aba Build, log ao vivo da sessao unica.
+                activity.showProjectBuild(project, false);
+                activity.notice("MCP"
+                        + (client == null || client.isEmpty()
+                                ? "" : " · " + client)
+                        + " · " + tool
+                        + (variant == null || variant.isEmpty()
+                                ? "" : " · " + variant));
             }
         });
     }
@@ -240,6 +321,55 @@ final class McpHostBridge implements McpHost {
     @Override public JSONObject previewAction(
             JSONObject request) {
         return McpHostSetup.previewRequest(activity, 2, request);
+    }
+
+    @Override public JSONObject previewSetInternetLive(
+            final boolean allowed) {
+        final java.util.concurrent.atomic.AtomicReference<JSONObject>
+                result = new java.util.concurrent.atomic
+                        .AtomicReference<JSONObject>();
+        McpHostSetup.runOnUiAndWait(activity, new Runnable() {
+            @Override public void run() {
+                if (activity.projectScreen != null) {
+                    result.set(activity.projectScreen
+                            .mcpSetInternetLive(allowed));
+                }
+            }
+        });
+        JSONObject out = result.get();
+        if (out == null) {
+            out = new JSONObject();
+            try {
+                out.put("appliedLive", false);
+                out.put("internet", allowed);
+                out.put("appliesOn", "next preview launch");
+            } catch (Throwable ignored) {}
+        }
+        return out;
+    }
+
+    @Override public JSONObject previewRestart() {
+        final java.util.concurrent.atomic.AtomicBoolean accepted =
+                new java.util.concurrent.atomic.AtomicBoolean();
+        McpHostSetup.runOnUiAndWait(activity, new Runnable() {
+            @Override public void run() {
+                if (activity.projectScreen != null) {
+                    accepted.set(activity.projectScreen
+                            .mcpRestartPreview());
+                }
+            }
+        });
+        JSONObject out = new JSONObject();
+        try {
+            out.put("restarted", accepted.get());
+            out.put("status", accepted.get()
+                    ? "building" : "failed");
+            if (!accepted.get()) {
+                out.put("error", "Preview did not restart"
+                        + " (build/launch already in progress?)");
+            }
+        } catch (Throwable ignored) {}
+        return out;
     }
 
     @Override public void simulateCrash() {

@@ -24,10 +24,7 @@ computer and no cloud build service.
   output and a live internet on/off switch for the previewed app.
 - A Linux console: Debian 13 (arm64) under PRoot, with Bash and
   APT, installed on demand. It does not require Termux or root.
-- JavaScript plugins (QuickJS, provided through the Linux
-  environment) with a manifest, granular permissions and an
-  HTML/CSS interface.
-- A built-in MCP server (91 tools) so AI agents can inspect and
+- A built-in MCP server (109 tools) so AI agents can inspect and
   drive projects, builds, preview, logs and the Linux console.
   Optional public access through srv.us or Cloudflare tunnels,
   always protected by a per-client bearer token.

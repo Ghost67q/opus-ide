@@ -92,6 +92,13 @@ final class PreviewIsolatedLaunch {
         PreviewEnvironmentPrefs.putIntoBundle(config,
                 host.activity,
                 host.previewKeys.sandboxKey());
+        // Estado de recursos (enabled/simulated/granted)
+        // vai junto: snapshot no :preview, consentimento
+        // volta por MSG_RESOURCE_GRANTED.
+        config.putString(
+                com.opus.engine.sandbox.PreviewProtocol
+                        .KEY_RESOURCES,
+                perms.resourceStateSnapshot());
         // Etapa vai na barra/status; console fica com a
         // linha de rodando. Snapshot de permissoes/rede e
         // detalhe da caixa-preta (logHonesty do runner).
@@ -136,9 +143,6 @@ final class PreviewIsolatedLaunch {
 
             @Override public void onStarted() {
                 owner.launching = false;
-                com.opus.ide.plugins.PluginEvents
-                        .previewStarted(host.activity,
-                                owner.lastTarget, "isolated");
                 host.updateMainButton();
                 if (host.progress != null) {
                     host.progress.setPercent(1f);
@@ -194,9 +198,6 @@ final class PreviewIsolatedLaunch {
             @Override public void onFinished(String reason,
                                              boolean failed) {
                 owner.launching = false;
-                com.opus.ide.plugins.PluginEvents
-                        .previewStopped(host.activity,
-                                owner.lastTarget, reason);
                 host.updateMainButton();
                 host.pendingPreviewFullscreen = false;
                 com.opus.engine.sandbox.SandboxBlackBox
@@ -226,9 +227,6 @@ final class PreviewIsolatedLaunch {
 
             @Override public void onCrash(String detail) {
                 owner.launching = false;
-                com.opus.ide.plugins.PluginEvents
-                        .previewStopped(host.activity,
-                                owner.lastTarget, "crash");
                 host.pendingPreviewFullscreen = false;
                 com.opus.engine.sandbox.SandboxBlackBox
                         .refreshLastEnd(host.activity,
@@ -251,10 +249,44 @@ final class PreviewIsolatedLaunch {
 
             @Override public void onProcessDied(
                     boolean wasForeground) {
+                // Fechamento intencional marcado na
+                // caixa-preta antes do destroy (back na
+                // raiz, finish, troca) e processo morto
+                // durante o teardown: fim manual, sem
+                // dialogo/card de crash. So com sinal da
+                // sessao atual: marcador de sessao
+                // anterior nao esconde morte no launch.
+                String manualReason = owner.isolatedClient
+                        .signalReceived
+                        ? com.opus.engine.sandbox
+                                .SandboxBlackBox
+                                .manualEndReason(
+                                        host.activity,
+                                        host.blackBoxKey())
+                        : null;
+                if (manualReason != null) {
+                    owner.launching = false;
+                    owner.isolatedFailure = false;
+                    owner.isolatedFailureNativeReason = null;
+                    host.pendingPreviewFullscreen = false;
+                    host.execLog("Preview encerrado: "
+                            + manualReason);
+                    com.opus.engine.sandbox
+                            .SandboxBlackBox
+                            .refreshLastEnd(host.activity,
+                                    host.blackBoxKey());
+                    if (wasForeground) {
+                        owner.isolatedClient
+                                .bringIdeToFront();
+                    }
+                    host.updatePreviewStatus();
+                    if (afterIsolatedEnd()) return;
+                    if (host.execBuilt) {
+                        host.renderExecution();
+                    }
+                    return;
+                }
                 owner.launching = false;
-                com.opus.ide.plugins.PluginEvents
-                        .previewStopped(host.activity,
-                                owner.lastTarget, "process-died");
                 owner.isolatedFailure = true;
                 host.pendingPreviewFullscreen = false;
                 host.execLog("Preview encerrado: processo"

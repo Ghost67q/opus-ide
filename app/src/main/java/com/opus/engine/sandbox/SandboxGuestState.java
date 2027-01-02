@@ -231,6 +231,9 @@ final class SandboxGuestState {
      *  layout. Sem referencia da sessao, o GC finaliza
      *  temas/blocks e o nativo morre pelas refs. */
     public void closeGuestResources() {
+        // Recurso simulado nao segura callback depois
+        // do preview (localizacao periodica etc).
+        SandboxResourceAdapters.stopSession(ctx);
         ctx.shared.guestResourcesStopped = true;
         ctx.shared.guestAssets = null;
         ctx.shared.guestResources = null;

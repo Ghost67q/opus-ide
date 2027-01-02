@@ -140,6 +140,32 @@ final class BlackBoxDeath {
                 && processAlive(sessionPid)) {
             return false;
         }
+        // Encerramento intencional marcado antes do
+        // destroy e processo morto no meio do teardown:
+        // fechamento manual, nao morte. LastEnd normal
+        // (sem card/dialogo); arquivo fica pro botao
+        // Caixa-preta e rotaciona no proximo begin, como
+        // fim limpo com FIM.
+        String manualReason = manualReasonOf(lines,
+                lastStart);
+        if (manualReason != null) {
+            long manualEndedAt = file.lastModified();
+            SandboxBlackBox.LAST_END.put(
+                    SandboxBlackBox.safe(projectKey),
+                    new SandboxBlackBox.LastEnd(
+                            SandboxBlackBox.safe(projectKey),
+                            manualReason, false,
+                            SandboxBlackBox.relevantLines(
+                                    lines, 6, false),
+                            file.isFile() ? file : null,
+                            null,
+                            manualEndedAt > 0
+                                    ? manualEndedAt
+                                    : System
+                                            .currentTimeMillis(),
+                            sessionIdOfLines(lines)));
+            return false;
+        }
         File mirrorPrev = null;
         for (File candidate : SandboxBlackBox.mirrorCandidates(projectKey)) {
             File prev = SandboxBlackBox.prevOf(candidate);
@@ -227,7 +253,11 @@ final class BlackBoxDeath {
             }
             if (lastStart < 0) return SandboxBlackBox.LAST_END.get(
                     SandboxBlackBox.safe(projectKey));
-            boolean died = lastEnd < lastStart;
+            String manualReason = lastEnd < lastStart
+                    ? manualReasonOf(lines, lastStart)
+                    : null;
+            boolean died = lastEnd < lastStart
+                    && manualReason == null;
             if (died) {
                 int sessionPid = sessionPidOf(lines);
                 if (sessionPid > 0 && sessionPid
@@ -237,7 +267,9 @@ final class BlackBoxDeath {
                 }
             }
             String reason;
-            if (!died) {
+            if (manualReason != null) {
+                reason = manualReason;
+            } else if (!died) {
                 reason = fimReasonOf(lines.get(lastEnd));
             } else {
                 String deathStage = lastStageOf(lines);
@@ -274,6 +306,58 @@ final class BlackBoxDeath {
                     endedAt, sessionIdOfLines(lines));
             SandboxBlackBox.LAST_END.put(SandboxBlackBox.safe(projectKey), end);
             return end;
+        }
+    }
+
+    /** Motivo do marcador de encerramento intencional
+     *  gravado antes do destroy do guest (back/finish na
+     *  raiz, parada pedida, troca), ou null. So vale
+     *  depois do ultimo INICIO: marcador de sessao
+     *  antiga nao esconde morte da nova. Processo que
+     *  morre durante esse teardown (guest nativo no
+     *  onDestroy) e fechamento manual, nao crash. */
+    static String manualReasonOf(List<String> lines,
+                                 int lastStart) {
+        String found = null;
+        for (int i = Math.max(0, lastStart);
+                i < lines.size(); i++) {
+            String line = lines.get(i);
+            int at = line.indexOf(
+                    " ENCERRAMENTO MANUAL ");
+            if (at >= 0) {
+                found = line.substring(at + 21).trim();
+            }
+        }
+        return found == null || found.isEmpty()
+                ? null : found;
+    }
+
+    /** Marcador manual da sessao atual no arquivo, pra
+     *  IDE classificar a morte do :preview na hora em
+     *  que o binder cai, sem esperar reabertura. */
+    public static String manualEndReason(Context host,
+                                         String projectKey) {
+        synchronized (SandboxBlackBox.LOCK) {
+            File file = SandboxBlackBox.fileFor(host,
+                    projectKey);
+            List<String> lines = SandboxBlackBox
+                    .readLines(file);
+            for (File candidate : SandboxBlackBox
+                    .mirrorCandidates(projectKey)) {
+                List<String> mirrorLines = SandboxBlackBox
+                        .readLines(candidate);
+                if (mirrorLines.size() > lines.size()) {
+                    lines = mirrorLines;
+                }
+            }
+            int lastStart = -1;
+            for (int i = 0; i < lines.size(); i++) {
+                if (lines.get(i).contains(" INICIO ")) {
+                    lastStart = i;
+                }
+            }
+            if (lastStart < 0) return null;
+            return manualReasonOf(lines, lastStart);
         }
     }
 

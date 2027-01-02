@@ -1,5 +1,5 @@
 package {{package}}
 
 object Mensagem {
-    fun texto(): String = "OlÃ¡, {{nameJava}}! Java + Kotlin"
+    fun texto(): String = "Olá!, {{nameJava}}! Java + Kotlin"
 }

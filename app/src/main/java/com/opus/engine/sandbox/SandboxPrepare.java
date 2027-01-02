@@ -270,6 +270,8 @@ final class SandboxPrepare {
                 undeclared.append(permission);
             }
         }
+        prepared.usesWebView = scanner.calls.contains("WebView")
+                || scanner.calls.contains("loadUrl");
         if (!scanner.calls.isEmpty()) {
             r.blackBox("  chamadas: " + scanner.calls);
         }

@@ -49,6 +49,7 @@ public final class MavenSync {
         public boolean bundle = true;
         public File aarRes;
         public File aarManifest;
+        public File aarAssets;
         public File aarJni;
         public String aarPackage = "";
         public final List<File> extraJars = new ArrayList<File>();
@@ -218,6 +219,17 @@ public final class MavenSync {
                     String jni = item.optString("aarJni", "");
                     lib.aarJni = jni.isEmpty() ? null : new File(jni);
                     lib.aarPackage = item.optString("aarPackage", "");
+                    String assets = item.optString("aarAssets", "");
+                    lib.aarAssets = assets.isEmpty()
+                            ? null : new File(assets);
+                    // Cache antigo sem assets/manifesto de AAR
+                    // nao pode esconder o que a lib declara.
+                    if (lib.jar != null && lib.jar.getName()
+                            .equals("classes.jar")
+                            && lib.aarManifest == null) {
+                        valid = false;
+                        break;
+                    }
                     org.json.JSONArray extras =
                             item.optJSONArray("extraJars");
                     if (extras != null) {
@@ -402,6 +414,8 @@ public final class MavenSync {
                 item.put("aarJni", lib.aarJni == null
                         ? "" : lib.aarJni.getAbsolutePath());
                 item.put("aarPackage", lib.aarPackage);
+                item.put("aarAssets", lib.aarAssets == null
+                        ? "" : lib.aarAssets.getAbsolutePath());
                 org.json.JSONArray extras = new org.json.JSONArray();
                 for (File extra : lib.extraJars) {
                     extras.put(extra.getAbsolutePath());

@@ -49,7 +49,15 @@ final class ContainedLocalServices {
     // ---- notificacao ----
 
     boolean notificationsEnabled() {
-        if (!h.ctx.permissions.notificationsAllowed()) {
+        // Consentido (simulado ou real) = habilitado
+        // pro guest; simulado posta local contido,
+        // real posta como IDE. Desativado/sem
+        // consentimento = desabilitado.
+        if (!h.ctx.permissions
+                .resourceEnabled("notifications")
+                || !h.ctx.permissions
+                        .resourceGranted(
+                                "notifications")) {
             return false;
         }
         if (h.ctx.getApplicationInfo().targetSdkVersion < 33) {
